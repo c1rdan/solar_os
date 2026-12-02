@@ -272,7 +272,6 @@ static esp_err_t battery_read(void *user, solar_os_battery_sample_t *sample)
                                                             config.min_voltage_mv,
                                                             config.max_voltage_mv),
         .calibrated = false,
-        .voltage_estimated = true,
         .percent_valid = true,
         .percent = battery.percent,
         /* Charging implies external power; the converse is unknown. */
@@ -459,6 +458,7 @@ esp_err_t solar_os_picocalc_core_attach(
     const solar_os_battery_provider_t battery_provider = {
         .read = battery_read,
         .user = &core,
+        .voltage_estimated = true,
     };
     err = solar_os_battery_register_provider(PICOCALC_CORE_BATTERY_NAME, &battery_provider);
     if (err != ESP_OK) {

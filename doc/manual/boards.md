@@ -38,7 +38,8 @@ The current tree includes these board targets:
 | `ttgo_vga32_v14` | `ttgo_vga32_v14` | LilyGO TTGO VGA32 v1.4 | ESP32-PICO-D4 desktop target with 8 MB external PSRAM, build-selectable 320x200@70Hz, 320x240@60Hz, 640x400@70Hz, or 640x480@60Hz VGA output through the onboard RGB222 resistor DAC, GPIO25 mono DAC audio, a default-attached PS/2 keyboard, v1.4 microSD wiring over HSPI, USB-UART, Wi-Fi, BLE disabled by default, and two input-only expansion GPIOs. |
 | `esp32_s3_devkitc1_n16r8` | `esp32_s3_devkitc1_n16r8` | Espressif ESP32-S3-DevKitC-1-N16R8 | Headless ESP32-S3 target with CDC, UART, Wi-Fi, BLE, a GPIO0 BOOT/KEY button, expansion I2C/SPI/UART/GPIO/ADC/PWM, graphics through attachable display targets, and no primary display or onboard sensors. |
 | `qemu_esp32s3` | `qemu_esp32s3` | QEMU ESP32-S3 (DevKitC-1-N16R8 layout) | Headless ESP32-S3 target for Espressif's QEMU `esp32s3` machine, with a UART0 shell exposed as a host serial device, shared host-directory storage at `/host`, and audio playback through `audio0`. No display, networking, BLE, microphone, battery or SD card. Host storage and audio default on for Linux and macOS; native Windows requires WSL or an extended emulator for these features. Build and launch: [Running SolarOS in QEMU](qemu.md). |
-| `qemu_esp32s3_rgb` | `qemu_esp32s3_rgb` | QEMU ESP32-S3 with virtual display | `qemu_esp32s3` plus an 800x600 monochrome `display0`, native HID keyboard, absolute touch or relative mouse input through `input0`, and host networking through `eth0`, reported as Wi-Fi. The UART0 shell remains available alongside the display shell; `session create <app> display0` starts apps on the window. Build and launch with the required graphical backend: [Running SolarOS in QEMU](qemu.md). |
+| `qemu_esp32s3_mono` | `qemu_esp32s3_mono` | QEMU ESP32-S3 with 300x400 monochrome display | A 1bpp `display0`, native HID keyboard, absolute touch or relative mouse input through `input0`, and host networking through `eth0`, reported as Wi-Fi. Includes host storage, audio playback, and a separate UART0 console. The desktop window defaults to 600x800 at 2x zoom. [Running SolarOS in QEMU](qemu.md). |
+| `qemu_esp32s3_rgb` | `qemu_esp32s3_rgb` | QEMU ESP32-S3 with 480x320 RGB display | An RGB565 color `display0` with indexed and monochrome graphics, native HID keyboard, absolute touch or relative mouse input through `input0`, and host networking through `eth0`, reported as Wi-Fi. Includes host storage, audio playback, and a separate UART0 console. The desktop window defaults to 960x640 at 2x zoom. [Running SolarOS in QEMU](qemu.md). |
 | `goouuu_esp32_s3cam` | `goouuu_esp32_s3cam` | GOOUUU ESP32-S3CAM | Headless ESP32-S3 camera target with 16 MB flash, 8 MB PSRAM, native USB CDC, CH340/UART console, one-bit SDMMC, an onboard WS2812, Wi-Fi, BLE, and fixed DVP/SCCB camera wiring. Its required `driver.camera-esp32` package exposes OV2640/OV5640 detection and bounded QVGA/VGA JPEG capture through `service.camera`; `cam-webd` adds a single-client MJPEG stream and JPEG snapshots with optional authentication over the shared HTTP server. |
 | `esp32_devkitc_v4_wrover` | `esp32_devkitc_v4_wrover` | Espressif ESP32-DevKitC V4 with ESP32-WROVER-E | Headless classic ESP32 target with PSRAM, UART, Wi-Fi, BLE, a GPIO0 BOOT/KEY button, expansion I2C/SPI/UART/GPIO/ADC/PWM/I2S, graphics through attachable display targets, and no built-in peripherals. |
 | `devkitc1_epaper_workbench` | `esp32_s3_devkitc1_n16r8` with `SOLAR_OS_BOARD=devkitc1_epaper_workbench` | ESP32-S3 DevKitC-1 E-paper Workbench | Manifest-generated development target with fixed CardKB, 400x300 SSD1683 display, and SDSPI storage attachments. |
@@ -47,7 +48,7 @@ The current tree includes these board targets:
 | `t_deck_plus` | `t_deck_plus` | LilyGO T-Deck Plus | ESP32-S3FN16R8 target with a 320x240 ST7789 display, GT911 touch, I2C keyboard, five-way trackball, separate I2S speaker output and ES7210 microphone capture, SX1262 LoRa radio, microSD over SDSPI, battery ADC, internal GPS UART, native USB CDC, Wi-Fi, and BLE. |
 | `picocalc_esp32_s3_pico` | `picocalc_esp32_s3_pico` | [Clockwork PicoCalc](https://github.com/clockworkpi/PicoCalc) with a [Waveshare ESP32-S3-Pico](https://www.waveshare.com/esp32-s3-pico.htm) in place of the Raspberry Pi Pico | ESP32-S3R2 module with 16 MB flash and 2 MB quad PSRAM driving the PicoCalc mainboard: a 320x320 SPI LCD, the QWERTY keyboard, battery and backlights through the mainboard's STM32 controller, stereo PWM audio, microSD over one-bit SDMMC with card-detect, an 8 MB RAM disk on the mainboard PSRAM, one WS2812, native USB CDC through the module's USB-C port, UART, Wi-Fi, BLE, and expansion UART/GPIO/ADC/PWM on the free Pico header pins. See [Clockwork PicoCalc](#clockwork-picocalc). |
 | `waveshare_esp32_s3_sim7670g_4g` | `waveshare_esp32_s3_sim7670g_4g` | [Waveshare ESP32-S3-SIM7670G-4G V2.0](https://www.waveshare.com/esp32-s3-sim7670g-4g.htm) | Headless ESP32-S3R8 target with 16 MB flash, 8 MB PSRAM, CH343/UART console, SIM7670G AT, GNSS, and IPv4 PPP access over UART1, MAX17048 battery gauge, one-bit SDMMC, one WS2812B, Wi-Fi, BLE, and expansion GPIO/ADC/PWM/SPI/I2S. Set the DIP switches to CAM OFF, HUB ON, 4G OFF, USB OFF. With CAM off, the unused camera signal pins are available as expansion GPIOs and can form runtime SPI or I2S buses; GPIO15/GPIO16 remain the shared MAX17048 I2C bus and GPIO46 remains blocked as an input-only strapping pin. SolarOS drives GPIO21 active-high to control the modem VBAT rail; leave the 4G switch OFF to avoid contention and permit software power-off/reset. The modem UART belongs exclusively to PPP while connected; disconnect it before AT or GNSS use. Camera support is not included. |
-| `waveshare_esp32_s3_sim7670g_4g_epaper` | `waveshare_esp32_s3_sim7670g_4g` with `SOLAR_OS_BOARD=waveshare_esp32_s3_sim7670g_4g_epaper` | Waveshare ESP32-S3-SIM7670G-4G E-paper workbench | Expansion-export reference target with a fixed M5Stack TAB5 keyboard on the board-owned I2C bus at address `0x6d`, INT on GPIO41, and a fixed primary 400x300 SSD1683 display on SPI2 using GPIO3/GPIO7 through GPIO12. GPIO40 remains available for expansion. |
+| `waveshare_esp32_s3_sim7670g_4g_epaper` | `waveshare_esp32_s3_sim7670g_4g` with `SOLAR_OS_BOARD=waveshare_esp32_s3_sim7670g_4g_epaper` | Waveshare ESP32-S3-SIM7670G-4G E-paper workbench | Fixed 400x300 SSD1683 on SPI2 and M5Stack TAB5 keyboard on `i2c0` at `0x6d` with INT on GPIO14. The rotary switch provides Up on GPIO41, Down on GPIO40, and KEY on GPIO39. |
 
 Build `pio run -e cl_32` for either CL-32 screen. The board-owned
 `cl32-display` adapter identifies ST7305 RLCD or SSD1685 e-paper at startup and
@@ -1246,7 +1247,7 @@ the next presentation resets the controller and performs a full cleanup.
 For repeated native black/white recovery cycles, use `display relax display0`
 (60 seconds) or `display relax display0 3600` (one hour). The command restores
 the saved image and pulse settings when it finishes or is interrupted. See
-[Display commands](commands.md#hardware-and-time) for supported panels and cancellation.
+[Display commands](commands.hardware.md) for supported panels and cancellation.
 The pattern script `tests/hil/epd_pulse_pattern.py` exercises both transition
 directions and moves patches across both controller halves. Its printed
 messages mark queued presentations; `gfx.present()` returns before physical
@@ -1308,41 +1309,40 @@ serial partition layouts as the base CrowPanel.
 
 ## Waveshare 4G E-paper
 
-The `waveshare_esp32_s3_sim7670g_4g_epaper` target uses the monochrome
-Waveshare 4.2-inch V2/revision-2.2 SSD1683 profile at 400x300. Native refresh
-defaults to `auto`, with dirty-window partial updates and periodic full cleanup.
-The display remains on its existing board-owned SPI bus and pins.
+The rotary switch has active-low Up, Down, and KEY inputs with internal
+pull-ups. Use the BOOT button on GPIO0 to wake from system sleep.
 
-The optional experimental pulse adapter uses row-major transfers on one
-controller, the shared per-pixel drive budget and history, asynchronous scans,
-and adaptive native cleanup. Select it with:
+The `waveshare_esp32_s3_sim7670g_4g_epaper` target uses the monochrome
+Waveshare 4.2-inch V2/revision-2.2 SSD1683 profile at 400x300. It starts in
+`refresh=pulse`, which uses the shared SSD1683 Fastwave waveform builder, the
+per-pixel drive budget, and adaptive native cleanup. Check or reselect it with:
 
 ```text
 display mode display0 refresh=pulse
 display mode display0
 ```
 
-Initial pulse defaults are 3 drive cycles, 8 scan frames, FR code 4,
-asynchronous operation, hardware completion pacing, supply
-cycling, normal booster ramp, the configured board SPI clock, and adaptive
-cleanup with a baseline of 64. These values are a calibration starting point;
-optical contrast, erasure, ghosting, and achieved cadence require inspection
-on the physical panel. The requested interval is not a measured frame rate.
+Mode output identifies the adapter as `waveform=fastwave`. Pulse defaults are
+4 drive cycles, 6 scan frames, FR code 5, asynchronous operation, hardware
+completion pacing, fast booster ramp, 10 MHz SPI, and adaptive cleanup with a
+baseline of 64. The driver keeps the panel supply on during a scan burst and
+powers it down at idle.
 
 The adapter exposes the same pulse controls as
 [SolarWriter](#solarwriter), including `drive-cycles`, `pulse-frames`,
 `waveform-fr`, `cleanup-every`, `cleanup-policy`, `pulse-scan`, `pulse-period`,
 `pulse-power`, `pulse-ramp`, and `pulse-spi-khz`. Mode output reports scan timings,
 pending pixels, and cleanup counters. `log show` includes native transfer/drive
-timings and pulse scan timings for comparison. Faster ramp, held supplies, and
-higher SPI clocks require separate panel and wiring validation.
+timings and pulse scan timings for comparison. Higher SPI clocks require
+separate wiring validation.
 
-The waveform uses the power rails and VCOM setting published for Waveshare's
-4.2-inch V2 custom-LUT path; it is a monochrome differential drive waveform,
-not native grayscale. Switching back with
-`display mode display0 refresh=auto` resets the controller and cleans up on
-the next presentation. A failed asynchronous pulse disables scanning and
-immediately restores the newest accepted target with a native full refresh.
+Fastwave uses the panel's nominal drive rails and a near-neutral VCOM during
+monochrome differential updates. `display mode display0 refresh=auto` resets
+the controller and cleans up on the next presentation, then uses dirty-window
+partial updates with periodic full cleanup. Select `refresh=fast` for
+Waveshare's factory fast full-screen waveform. A failed asynchronous pulse
+disables scanning and immediately restores the newest accepted target with a
+native full refresh.
 
 ## Waveshare ESP32-S3-ePaper-3.97
 

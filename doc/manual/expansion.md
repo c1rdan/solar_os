@@ -89,7 +89,9 @@ attach` command and adds it once to the startup script selected by `setterm
 startup`. If the device uses a runtime bus, save that bus for startup from
 `io` first so its `expansion bus create` command appears earlier in the script.
 Compiled board devices already start automatically and do not need a saved
-command.
+command. Built-in IMUs and GNSS receivers attach in the background at boot.
+They appear in `imu list` or `gnss list` once attachment completes. On boards
+with separately switched GNSS power, use `gnss power on` after attachment.
 
 When an experimental wiring arrangement becomes permanent, export its hardware
 description instead of copying startup commands:
@@ -530,6 +532,16 @@ The graphics canvas is 240x240. Pixels outside the circular viewing area,
 including the canvas corners, are physically hidden; keep essential content
 inside the circle. The normal display service provides text, indexed color,
 RGB565 frames, rotation, and display-session routing.
+
+## ILI9488 SPI displays
+
+`ili9488` supports 320x480 color TFT panels such as the LCDWIKI MSP3520. Attach
+the screen independently of its touch controller and SD slot, using a named SPI
+bus and separate chip selects. It is included in `full` and available through
+the `ili9488` group in custom flavors. See [ILI9488 SPI displays](ili9488.md)
+for bindings, orientation, color order, and wiring. The separate
+[XPT2046 driver](xpt2046.md) binds resistive touch to the selected display,
+with its own chip select, sampling clock, and saved calibration.
 
 ## Display Link Protocol over streams
 

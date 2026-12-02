@@ -270,7 +270,7 @@ built-in display controller at startup and are excluded from this list.
 | `pcd8544` | 84x48 SPI LCD | `spi=<bus> cs=<pin> dc=<pin> reset=<pin>` | Registers an auxiliary display target. |
 | `stream-dlp` | Display Link Protocol byte-stream endpoint | `stream=<id> [timeout-ms=<ms>] [compressed=0\|1]` | Claims an existing exclusive duplex byte stream. |
 | `spi-dlp` | Display Link Protocol SPI endpoint | `spi=<bus> cs=<pin> [ready=<pin>] [reset=<pin>] [compressed=0\|1]` | Discovers geometry and negotiates a wire pixel format. |
-| `ssd1683` | SSD1683 monochrome e-paper | `spi=<bus> cs=<pin> dc=<pin> reset=<pin> busy=<pin>`; optional `power=<pin> clock=<khz> rotation=<0..3> panel=<0..4> startup-pulse=<0\|1>` | Registers an auxiliary target, or Elecrow's fixed `display0`, with auto, fast, and full refresh modes. Panel 0 auto-detects the 4.2-inch Elecrow revision; 1 is legacy Elecrow, 2 is green-sticker Elecrow, 3 is Waveshare V2, and 4 is Elecrow's 792x272 dual-controller panel. Panels 2, 3, and 4 also accept pulse mode and its runtime tuning controls. `startup-pulse=1` selects pulse at attach when supported; the default is native auto. |
+| `ssd1683` | SSD1683 monochrome e-paper | `spi=<bus> cs=<pin> dc=<pin> reset=<pin> busy=<pin>` with optional `power=<pin> clock=<khz> rotation=<0..3> panel=<0..4> startup-pulse=<0\|1>` | Supports auto, fast, full, and pulse refresh. Panel 0 auto-detects the 4.2-inch Elecrow revision. Panel 1 is legacy Elecrow, 2 is green-sticker Elecrow (UC8276), 3 is Waveshare V2, and 4 is Elecrow's 792x272 dual-controller panel. SSD1683 panels use Fastwave in pulse mode. `startup-pulse=1` selects pulse at attach for an explicit panel or an auto-detected UC8276. The default is native auto. |
 | `uc8279` | UC8279 800x480 monochrome e-paper | `spi=<bus> cs=<pin> dc=<pin> reset=<pin> busy=<pin> panel=<1..2>`; optional `power=<pin> clock=<khz> rotation=<0..3>` | Panel 1 selects X4 Pro glass and sets its PLL; panel 2 selects X4 Classic glass and preserves the panel's programmed PLL. Both address 600 gates with the visible rows at gates 120..599 and require programmed OTP/MTP waveforms. Active-low BUSY, automatic full cleanup every 20 changed frames, and selectable partial/full refresh. Controller and panel selection are explicit; UC8279 X3 792x528 and other variants require separate profiles. |
 | `ssd1680` | SSD1680 122x250 monochrome e-paper | `spi=<bus> cs=<pin> dc=<pin> reset=<pin> busy=<pin>`; optional `power=<pin> clock=<100..4000 khz> rotation=<0..3> panel=0` | Default panel 0 selects 122x250 V4-style monochrome glass with full and partial waveforms in OTP. Active-high BUSY, native auto/partial/full refresh, and full cleanup after five partial updates. Rotation 1 or 3 gives 250x122 landscape. |
 | `ssd1685` | SSD1685 168x384 monochrome e-paper | `spi=<bus> cs=<pin> dc=<pin> reset=<pin> busy=<pin> panel=1`; optional `power=<pin> clock=<khz> rotation=<0..3>` | Panel 1 selects GDEY029T71H glass, including its source offset and OTP waveforms. Active-high BUSY, 10 MHz maximum SPI clock, full/partial refresh, and automatic full cleanup after five partial updates. Rotation 1 or 3 gives 384x168 landscape. |
@@ -282,12 +282,15 @@ built-in display controller at startup and are excluded from this list.
 | `sh1106` | SH1106 I2C OLED | `i2c=<bus> addr=<address>`; optional `panel=<0..3> rotation=<0..3>` | Registers an auxiliary display target with panel-specific initialization and column offsets. Defaults to 128x64, rotation 0. |
 | `st7305` | 400x300 or 384x168 reflective LCD | `spi=<bus> cs=<pin> dc=<pin> reset=<pin>`; optional `panel=0\|1 rotation=1\|3` | ESP32 and ESP32-S3. Panel 0 is the native 300x400 Waveshare panel; panel 1 is the native 168x384 Pi0cket CL-32 panel. Both boards register their panel as fixed `display0`. |
 | `ili9341` | 320x240 color TFT | `spi=<bus> cs=<pin> dc=<pin>`; optional `reset=<pin> bl=<pin> active=0\|1 pwm=0\|1` | ESP32 and ESP32-S3; ODROID-GO registers it as fixed `display0`. |
+| `ili9488` | 480x320 SPI color TFT | `spi=<bus> cs=<pin> dc=<pin>`; optional `reset`, `bl`, `power`, `active`, `pwm`, `clock`, `rotation`, `bgr`, `invert` | ESP32 and ESP32-S3. Defaults to landscape, 20 MHz and RGB666 transfers. See [ILI9488 SPI displays](ili9488.md). |
+| `xpt2046` | SPI resistive touch | `spi=<bus> cs=<pin> display=<target>`; optional `irq`, `clock`, `pressure`, `swap_xy`, `invert_x`, `invert_y` | Requires MISO. Routes to a named display and uses saved input calibration. See [XPT2046 resistive touch](xpt2046.md). |
 | `st7796` | 480x320 color TFT | `spi=<bus> cs=<pin> dc=<pin>`; optional `reset=<pin> bl=<pin> active=0\|1 pwm=0\|1` | ESP32 and ESP32-S3; Freenove registers it as fixed `display0`. |
 | `st7365p` | 320x320 color TFT (ST7365P) | `spi=<bus> cs=<pin> dc=<pin>`; optional `reset=<pin> bl=<pin> active=0\|1 pwm=0\|1` | ESP32 and ESP32-S3. Clockwork PicoCalc panel, initialised with the controller's own register values (VCOM and source timing tuned for the panel) and streamed as RGB565; the PicoCalc board registers it as fixed `display0`. Its backlight is driven by the PicoCalc keyboard controller rather than a GPIO. |
 | `st7789` | 320x240 color TFT | `spi=<bus> cs=<pin> dc=<pin>`; optional `reset=<pin> bl=<pin> power=<pin> active=0\|1 pwm=0\|1` | ESP32-S3 driver; T-Deck Plus and the ThinkNode M9 register it as fixed `display0` with shared peripheral power and backlight control. A board with an active-low power rail sets `SOLAR_OS_BOARD_LCD_POWER_ACTIVE_LEVEL` in its manifest. |
 | `gc9a01` | 240x240 round color TFT | `spi=<bus> cs=<pin> dc=<pin>`; optional `reset=<pin> bl=<pin> power=<pin> active=0\|1 pwm=0\|1 clock=<kHz> rotation=0\|1\|2\|3 bgr=0\|1 invert=0\|1` | ESP32 and ESP32-S3; 1.28-inch round panels. Defaults: 40000 kHz, rotation 0, BGR and inversion enabled. See [GC9A01 round displays](expansion.md#gc9a01-round-displays). |
 | `cvbs-pal` | 384x288 or 320x200 monochrome PAL composite output | `i2s=i2s0 out=gpio25` | Classic ESP32 driver; ESP32-WROVER v3.0 registers it as fixed `display0`. |
-| `qemu-rgb` | Espressif QEMU virtual RGB panel | none | ESP32-S3 under QEMU only; 800x600 monochrome. The QEMU ESP32-S3 virtual-display target registers it as fixed `display0`. |
+| `qemu-mono` | QEMU virtual monochrome panel | none | ESP32-S3 under QEMU only; 300x400, 1bpp. The monochrome QEMU target registers it as fixed `display0`. |
+| `qemu-rgb` | Espressif QEMU virtual RGB panel | none | ESP32-S3 under QEMU only; 480x320 RGB565, with indexed and monochrome graphics support. The color QEMU target registers it as fixed `display0`. |
 | `qemu-eth` | Espressif QEMU virtual Ethernet (`open_eth`) | none | ESP32-S3 under QEMU only, with `-nic user,model=open_eth`; takes its address over DHCP and reports the link as the Wi-Fi station, so apps that check Wi-Fi go online. The QEMU ESP32-S3 virtual-display target registers it as `eth0`. |
 | `qemu-input` | QEMU native input | No bindings | Supplies physical HID keyboard events, absolute touch, and relative mouse/buttons/wheel from the QEMU window. Requires the SolarOS QEMU input extension. |
 | `vga32` | Build-selected RGB222 VGA output | `r0=<pin> r1=<pin> g0=<pin> g1=<pin> b0=<pin> b1=<pin> hsync=<pin> vsync=<pin>` | Classic ESP32 driver; claims I2S1 and TTGO VGA32 registers it as fixed `display0`. |
@@ -854,8 +857,8 @@ INT is optional; connect it to a free, input-capable GPIO and pass `irq=<pin>`.
 Use `expansion status` and `expansion layout` to find the board's buses and pins.
 
 The `waveshare_esp32_s3_sim7670g_4g_epaper` profile attaches this keyboard
-automatically as fixed `keyboard0` on `i2c0` at `0x6d`, with INT on GPIO41.
-GPIO40 is available for expansion.
+automatically as fixed `keyboard0` on `i2c0` at `0x6d`, with INT on GPIO14.
+The board reserves GPIO39 for KEY, GPIO40 for Down, and GPIO41 for Up.
 Use `input test keyboard0` to inspect its event count and last event. Fixed
 board attachments cannot be detached or attached a second time from the shell.
 
@@ -944,12 +947,12 @@ Rows and columns are zero-based in mapping files. The physical event ID is
 The controller's matrix geometry is selected at attachment; mapping files
 cannot change it.
 
-The input service manages each source's mapping, modifier state, symbol layer,
-and tap/hold selector. `input keymap` lists mapping support; `input keymap
-keyboard1 show` inspects the active map. See [source keymaps](input.keymap.md)
-for physical-key selectors, compatible matrix selectors, JSON fields, and
-Python/Lua capability queries. The existing row/column mapping files remain
-valid for these three profiles.
+The input service manages each source's mapping, modifier state, symbol and
+fn layers, and tap/hold selectors. `input keymap` lists mapping support;
+`input keymap keyboard1 show` inspects the active map. See
+[source keymaps](input.keymap.md) for physical-key selectors, compatible
+matrix selectors, JSON fields, and Python/Lua capability queries. The existing
+row/column mapping files remain valid for these three profiles.
 
 The Pager's built-in profile uses Space as a tap/hold symbol selector and its
 Caps-labelled key as a momentary Shift modifier. Unlabelled cells produce no
@@ -958,6 +961,13 @@ scripts that previously selected `tca8418` for the Pager should use this name
 to retain its wiring, symbol layer, and backlight binding. The generic
 `tca8418` name now selects the reference map. Custom flavors can select the
 `lilygo_pager_keyboard` hardware group for the Pager profile.
+
+An opt-in navigation override is provided at
+`keymaps/overrides/lilygo-pager-custom.json`. It moves the symbol selector to
+the yellow key and adds a Space-held fn layer with HJKL arrows, Home/End, Tab,
+Left Alt, parentheses, pipe, Delete, and Escape. Load it at runtime with
+`input keymap SOURCE load <path>` or select it as a compiled custom default;
+it does not alter the standard profile used by other firmware builds.
 
 ### Soldered Inputronic KEYBOARD
 
@@ -978,7 +988,6 @@ If RESET is wired to a host GPIO, add `reset=<gpio>` to pulse the active-low
 reset and hold it high before probing the keyboard. Otherwise RESET must
 have a pull-up to the keyboard supply. If INT is wired, `irq=<gpio>` reserves
 that input with a pull-up; FIFO polling still runs without a host interrupt.
-The custom 4G/e-paper profile binds RESET to GPIO41 and INT to GPIO40.
 
 Letters use the active SolarOS keyboard layout. Caps Lock starts off and
 toggles on each Caps press; Shift reverses letter case. Number and punctuation

@@ -237,7 +237,8 @@ class DocsCatalogStreamTest(unittest.TestCase):
              "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
              "-D_GNU_SOURCE", "-include", str(ROOT / "tests/host/compat.h"),
              "-I", str(ROOT / "tests/host"), "-I", str(ROOT / "src"),
-             "-I", str(ROOT / "src/services"), "-I", str(cjson),
+             "-I", str(ROOT / "src/services"), "-I", str(ROOT / "include"),
+             "-I", str(cjson),
              "-o", str(cls.binary), "-",
              str(ROOT / "src/services/solar_os_json.c"), str(cjson / "cJSON.c"), "-lm"],
             input=code, text=True, check=True)

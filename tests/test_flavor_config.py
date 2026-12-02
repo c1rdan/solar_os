@@ -36,7 +36,9 @@ class Window:
 
 class FlavorConfigTest(unittest.TestCase):
     def test_qemu_packages_are_unavailable_on_physical_boards(self):
-        packages = {"driver_audio_qemu", "driver_storage_qemu_host", "driver_display_qemu_rgb", "driver_network_qemu_eth", "driver_input_qemu"}
+        packages = {"driver_audio_qemu", "driver_storage_qemu_host", "driver_display_qemu_rgb",
+                    "driver_display_qemu_mono", "driver_display_qemu_backend",
+                    "driver_network_qemu_eth", "driver_input_qemu"}
         for board in flavor_config.load_board_contexts():
             model = flavor_config.SelectionModel(self.catalog, target=board.target,
                 capabilities=board.capabilities, board_required=board.required_packages)
@@ -224,6 +226,17 @@ class FlavorConfigTest(unittest.TestCase):
                     )
                     self.assertEqual(flash_bytes, board.flash_bytes)
                     self.assertEqual(app_bytes, layout.app_bytes)
+
+    def test_application_slot_checks_size_of_the_generated_image(self):
+        layout = select_layout("partitions.csv")
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "firmware.bin"
+            with image.open("wb") as stream:
+                stream.truncate(layout.app_bytes)
+                layout.check_image(image)
+                stream.truncate(layout.app_bytes + 1)
+            with self.assertRaisesRegex(ValueError, "application slot limit of 7,340,032 bytes"):
+                layout.check_image(image)
 
     def test_ota_is_owned_by_layout_and_not_saved_as_a_group(self):
         ota = flavor_config.SelectionModel(self.catalog, (), layout="ota")
