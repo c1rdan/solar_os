@@ -13,6 +13,7 @@ description = "SolarOS for the Clockwork PicoCalc with an ESP32-S3-Pico: the ful
 
 [groups]
 hardware_shell = true
+usb_hid = true
 filesystem = true
 wifi = true
 bluetooth = true
