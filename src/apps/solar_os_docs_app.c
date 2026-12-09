@@ -29,6 +29,9 @@ typedef struct {
     size_t cursor;
     size_t top;
     uint64_t collapsed_sections;
+    /* Page pointers are kept across frames, so the app holds one snapshot of
+     * the manual from start to stop and takes a fresh one on resume. */
+    solar_os_manual_catalog_t catalog;
 } docs_app_state_t;
 
 typedef struct {
@@ -52,6 +55,16 @@ typedef struct {
 static void *docs_app_state;
 #define docs_app (*(docs_app_state_t *)docs_app_state)
 
+static size_t docs_page_count(void)
+{
+    return docs_app.catalog.count;
+}
+
+static const solar_os_manual_page_t *docs_page(size_t index)
+{
+    return index < docs_app.catalog.count ? &docs_app.catalog.pages[index] : NULL;
+}
+
 static size_t docs_app_visible_rows(void)
 {
     return solar_os_tui_screen_content_rows(&docs_app.tui, 1U, 1U);
@@ -59,7 +72,7 @@ static size_t docs_app_visible_rows(void)
 
 static bool docs_section_info(size_t wanted, docs_section_info_t *info)
 {
-    const size_t page_count = solar_os_manual_count();
+    const size_t page_count = docs_page_count();
     size_t section_index = SIZE_MAX;
     const char *previous = NULL;
 
@@ -69,7 +82,7 @@ static bool docs_section_info(size_t wanted, docs_section_info_t *info)
     memset(info, 0, sizeof(*info));
     for (size_t page_index = 0U; page_index < page_count; page_index++) {
         const solar_os_manual_page_t *page =
-            solar_os_manual_get(page_index);
+            docs_page(page_index);
         if (page == NULL) {
             continue;
         }
@@ -157,7 +170,7 @@ static bool docs_node_at(size_t visible_index, docs_node_t *node)
             const size_t page_index =
                 section.first_page + visible_index;
             const solar_os_manual_page_t *page =
-                solar_os_manual_get(page_index);
+                docs_page(page_index);
             if (page == NULL) {
                 return false;
             }
@@ -229,7 +242,7 @@ static void docs_app_ensure_visible(void)
 
 static void docs_app_header(char *line, size_t line_len)
 {
-    const size_t count = solar_os_manual_count();
+    const size_t count = docs_page_count();
 #if SOLAR_OS_PACKAGE_SERVICE_DOCS
     solar_os_docs_status_t status;
     if (solar_os_docs_get_status(&status) == ESP_OK && status.available) {
@@ -410,16 +423,17 @@ static esp_err_t docs_app_start(solar_os_context_t *ctx)
     }
 
     docs_app.collapsed_sections = UINT64_MAX;
+    solar_os_manual_catalog_acquire(false, &docs_app.catalog);
 
     const char *requested = solar_os_context_argc(ctx) >= 2 ?
         solar_os_context_argv(ctx, 1) : NULL;
     const solar_os_manual_page_t *page =
-        requested != NULL ? solar_os_manual_find(requested) : NULL;
+        requested != NULL ? solar_os_manual_catalog_find(&docs_app.catalog, requested) : NULL;
     if (page != NULL) {
         for (size_t page_index = 0U;
-             page_index < solar_os_manual_count();
+             page_index < docs_page_count();
              page_index++) {
-            if (solar_os_manual_get(page_index) != page) {
+            if (docs_page(page_index) != page) {
                 continue;
             }
             size_t section_index = 0U;
@@ -446,12 +460,16 @@ static void docs_app_stop(solar_os_context_t *ctx)
     solar_os_tui_set_cursor_visible(&docs_app.tui, true);
     solar_os_tui_refresh(&docs_app.tui);
     solar_os_tui_end(&docs_app.tui);
+    solar_os_manual_catalog_release(&docs_app.catalog);
     memset(&docs_app, 0, sizeof(docs_app));
 }
 
 static void docs_app_resume(solar_os_context_t *ctx)
 {
     (void)ctx;
+    /* A manual update while suspended takes effect now. */
+    solar_os_manual_catalog_release(&docs_app.catalog);
+    solar_os_manual_catalog_acquire(false, &docs_app.catalog);
     docs_app_render();
 }
 

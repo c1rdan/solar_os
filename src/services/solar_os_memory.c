@@ -15,6 +15,7 @@
 #include "freertos/idf_additions.h"
 #include "sdkconfig.h"
 #include "solar_os_log.h"
+#include "solar_os_memory_vm.h"
 
 void __real_heap_caps_free(void *ptr);
 void *__real_heap_caps_malloc(size_t bytes, uint32_t caps);
@@ -74,7 +75,7 @@ static uint16_t memory_owner(const char *tag)
     return result;
 }
 
-void solar_os_memory_init(void)
+static void memory_arena_setup(void)
 {
     const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     const size_t reserve = SOLAR_OS_PSRAM_GENERAL_RESERVE_BYTES;
@@ -94,8 +95,29 @@ void solar_os_memory_init(void)
         sizeof(*memory_owners), caps);
 }
 
+void solar_os_memory_init(void)
+{
+    memory_arena_setup();
+    /* Swap regions take their physical pages from the arena set up above. */
+    solar_os_memory_vm_init();
+}
+
 static void arena_lock(void) { (void)xSemaphoreTake(arena_mutex, portMAX_DELAY); }
 static void arena_unlock(void) { (void)xSemaphoreGive(arena_mutex); }
+
+void *solar_os_memory_page_run_alloc(size_t bytes, size_t alignment)
+{
+    void *pointer = NULL;
+    if (arena_mutex) {
+        arena_lock();
+        /* Resident runs sit at the top, away from transient bulk buffers. */
+        pointer = solar_os_memory_arena_alloc_aligned(&memory_arena, bytes, alignment, true);
+        if (pointer) solar_os_memory_arena_describe(&memory_arena, pointer, memory_owner("vm.pages"), false);
+        arena_unlock();
+    }
+    if (!pointer) pointer = __real_heap_caps_aligned_alloc(alignment, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return pointer;
+}
 
 static void *memory_external_alloc(size_t size, bool zero, bool resident, const char *tag)
 {
@@ -956,5 +978,6 @@ void solar_os_memory_get_status(solar_os_memory_status_t *status)
 
 bool solar_os_memory_is_external(const void *ptr)
 {
-    return ptr != NULL && esp_ptr_external_ram(ptr);
+    /* Swap regions are PSRAM behind a window IDF does not know about. */
+    return ptr != NULL && (esp_ptr_external_ram(ptr) || solar_os_vm_contains(ptr));
 }

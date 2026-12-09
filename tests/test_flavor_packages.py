@@ -1456,6 +1456,21 @@ class FlavorPackagesTest(unittest.TestCase):
                       "bluetooth", "python", "lua", "playground", "writer", "web_browser"):
             self.assertTrue(groups[group], group)
 
+    def test_virtual_memory_is_selected_by_the_picocalc_flavor_only(self):
+        vm_packages = ("service_memory_vm", "expansion_psram_swap", "service_vm_swap_sd")
+        for flavor in sorted(path.stem for path in (REPOSITORY / "flavors").glob("*.toml")):
+            with self.subTest(flavor=flavor):
+                _, _, groups, packages = self.resolve(flavor)
+                picocalc = flavor == "picocalc"
+                for group in ("virtual_memory", "vm_swap_psram", "vm_swap_sd"):
+                    self.assertEqual(groups[group], picocalc, group)
+                for package in vm_packages:
+                    self.assertEqual(packages[package], picocalc, package)
+        # Each swap backend brings the swap regions it serves; PSRAM swap keeps
+        # the RAM disk driver, which hands it the chip.
+        _, _, _, packages = self.resolve("picocalc")
+        self.assertTrue(packages["expansion_psram_disk"])
+
     def test_flavors_select_hardware_jobs_by_profile(self):
         for flavor in ("writerdeck", "full"):
             with self.subTest(flavor=flavor):

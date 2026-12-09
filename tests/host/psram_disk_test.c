@@ -146,6 +146,76 @@ static void reset(void)
 
 static esp_err_t attach(void) { return solar_os_psram_disk_attach("psram0", bindings, binding_count); }
 
+#if SOLAR_OS_PACKAGE_EXPANSION_PSRAM_SWAP
+/* The swap side is recorded: its own test covers the swap regions. */
+static esp_err_t swap_attach_result;
+static esp_err_t swap_detach_result;
+static unsigned swap_attaches, swap_detaches;
+static spi_psram_t *swap_chip;
+
+esp_err_t solar_os_psram_swap_attach(spi_psram_t *psram)
+{
+    swap_attaches++;
+    if (swap_attach_result == ESP_OK) swap_chip = psram;
+    return swap_attach_result;
+}
+
+esp_err_t solar_os_psram_swap_detach(void)
+{
+    swap_detaches++;
+    if (swap_detach_result == ESP_OK) swap_chip = NULL;
+    return swap_detach_result;
+}
+
+const char *solar_os_vm_swap_choice_name(solar_os_vm_swap_choice_t choice)
+{
+    (void)choice;
+    return "sd";
+}
+
+solar_os_vm_swap_choice_t solar_os_vm_swap_choice(uint32_t *sd_mb)
+{
+    (void)sd_mb;
+    return SOLAR_OS_VM_SWAP_SD;
+}
+
+static void test_swap_takes_the_chip(void)
+{
+    reset();
+    picocalc_bindings(NULL, 3, 32);
+    swap_attaches = swap_detaches = 0U;
+    swap_attach_result = swap_detach_result = ESP_OK;
+    /* A healthy chip becomes swap; nothing is mounted at /psram. */
+    assert(attach() == ESP_OK);
+    assert(swap_attaches == 1U && swap_chip == &handle && attaches == 0U && open_handles == 1U);
+    assert(allocations == 0U);
+    /* Detach refuses while swapped regions cannot come home. */
+    swap_detach_result = ESP_ERR_INVALID_STATE;
+    assert(solar_os_psram_disk_detach("psram0") == ESP_ERR_INVALID_STATE);
+    assert(open_handles == 1U && closes == 0U);
+    swap_detach_result = ESP_OK;
+    assert(solar_os_psram_disk_detach("psram0") == ESP_OK);
+    assert(swap_detaches == 2U && swap_chip == NULL && detaches == 0U && open_handles == 0U);
+
+    /* The swap setting declines the chip: it is the RAM disk as before. */
+    swap_attach_result = ESP_ERR_NOT_SUPPORTED;
+    assert(attach() == ESP_OK && attaches == 1U && swap_chip == NULL);
+    assert(solar_os_psram_disk_detach("psram0") == ESP_OK && detaches == 1U && swap_detaches == 2U);
+
+    /* So it is when the swap device is busy or out of memory. */
+    swap_attach_result = ESP_ERR_NO_MEM;
+    assert(attach() == ESP_OK && attaches == 2U);
+    assert(solar_os_psram_disk_detach("psram0") == ESP_OK && open_handles == 0U);
+
+    /* A faulty chip is offered to neither. */
+    reset();
+    swap_attaches = 0U;
+    swap_attach_result = ESP_OK;
+    stuck_high = 0x10U;
+    assert(attach() != ESP_OK && swap_attaches == 0U && attaches == 0U && open_handles == 0U);
+}
+#endif
+
 static void test_healthy_chip_mounts(void)
 {
     reset();
@@ -275,6 +345,11 @@ int main(void)
 {
     chip = malloc(CHIP_BYTES);
     assert(chip != NULL);
+#if SOLAR_OS_PACKAGE_EXPANSION_PSRAM_SWAP
+    test_swap_takes_the_chip();
+    picocalc_bindings(NULL, 3, 32);
+    swap_attach_result = ESP_ERR_NOT_SUPPORTED;
+#endif
     test_healthy_chip_mounts();
     test_detach_after_shutdown_unmount();
     test_bindings();

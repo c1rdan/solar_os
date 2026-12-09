@@ -14,9 +14,10 @@
 #include "solar_os_buses.h"
 #include "solar_os_display.h"
 #include "solar_os_input.h"
+#include "solar_os_input_keymap.h"
+#include "solar_os_memory.h"
 #include "solar_os_picocalc_codec.h"
 #include "solar_os_power.h"
-#include "solar_os_shutdown.h"
 #include "solar_os_task.h"
 
 #if SOLAR_OS_BOARD_HAS_DISPLAY
@@ -38,6 +39,8 @@
 /* The controller drops the whole system supply after this many seconds; it
  * enforces a minimum of 6, so ask for exactly that. */
 #define PICOCALC_CORE_POWER_OFF_SECONDS 6U
+/* Input physical IDs for Shift+Left/Right, apart from the keymap codes. */
+#define PICOCALC_CORE_SHIFT_ARROW_PHYSICAL 0x100U
 
 typedef struct {
     bool active;
@@ -48,7 +51,13 @@ typedef struct {
     uint8_t address;
     uint8_t gap_ms;
     solar_os_input_source_t input_source;
+    solar_os_input_keymap_handle_t keymap;
+    /* Held by the worker while it decodes and publishes keys, and by keymap
+     * changes, which reset the decoder. Taken before bus_mutex. */
+    StaticSemaphore_t keymap_mutex_storage;
+    SemaphoreHandle_t keymap_mutex;
     solar_os_picocalc_keyboard_t keyboard;
+    solar_os_picocalc_shift_arrows_t shift_arrows;
     TaskHandle_t worker_task;
     /* One request/response exchange spans a write, a wait and a read, and the
      * controller answers whatever was written last, so exchanges from the
@@ -73,6 +82,8 @@ typedef struct {
     uint32_t protocol_errors;
     /* Reads repeated after a failed read. */
     uint32_t read_retries;
+    /* Arrow register replies that answered some other register. */
+    uint32_t joystick_invalid;
 } picocalc_core_device_t;
 
 static const char *TAG = "picocalc-core";
@@ -185,48 +196,131 @@ static void set_responding(picocalc_core_device_t *device, bool responding)
     }
 }
 
-static void release_all_keys(picocalc_core_device_t *device)
+static void reset_key_state(picocalc_core_device_t *device)
 {
     solar_os_picocalc_keyboard_reset(&device->keyboard);
-    solar_os_input_source_release_all(device->input_source);
+    solar_os_picocalc_shift_arrows_reset(&device->shift_arrows);
 }
 
+/* Called with keymap_mutex held. */
+static void release_all_keys(picocalc_core_device_t *device)
+{
+    reset_key_state(device);
+    /* Releases every key on the source, including the Shift+arrow keys
+     * written to it directly, and the keymap's own state. */
+    solar_os_input_keymap_release_all(device->keymap);
+}
+
+static void count_publish(picocalc_core_device_t *device, esp_err_t err, bool published)
+{
+    if (err != ESP_OK) {
+        device->dropped++;
+    } else if (published) {
+        device->transitions++;
+    }
+}
+
+/* Called with keymap_mutex held. */
+static void publish_transition(picocalc_core_device_t *device,
+                               const solar_os_picocalc_key_transition_t *transition)
+{
+    bool published = false;
+    const esp_err_t err = solar_os_input_keymap_process(device->keymap, transition->code,
+                                                        transition->pressed, &published);
+    count_publish(device, err, published);
+}
+
+/* Called with keymap_mutex held. */
 static void publish_entry(picocalc_core_device_t *device, uint8_t state, uint8_t code)
 {
     solar_os_picocalc_key_transition_t transition;
     switch (solar_os_picocalc_keyboard_decode(&device->keyboard, state, code, &transition)) {
-    case SOLAR_OS_PICOCALC_KEY_TRANSITION: {
-        const esp_err_t err = solar_os_input_write_key(
-            device->input_source,
-            transition.physical_key,
-            SOLAR_OS_INPUT_USAGE_NONE,
-            transition.key,
-            transition.modifiers,
-            transition.pressed ? SOLAR_OS_INPUT_KEY_PRESS : SOLAR_OS_INPUT_KEY_RELEASE);
-        if (err == ESP_OK) {
-            device->transitions++;
-        } else {
-            device->dropped++;
-        }
+    case SOLAR_OS_PICOCALC_KEY_TRANSITION:
+        publish_transition(device, &transition);
         break;
-    }
     case SOLAR_OS_PICOCALC_KEY_UNSUPPORTED:
         device->unsupported++;
         break;
-    case SOLAR_OS_PICOCALC_KEY_POWER: {
+    case SOLAR_OS_PICOCALC_KEY_POWER:
         /* The mainboard power key. A long press is handled by the controller
-         * itself and cuts power outright; a short press asks for an orderly
-         * shutdown. */
-        const esp_err_t err = solar_os_shutdown_request();
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "power key shutdown request failed: %s", esp_err_to_name(err));
-        }
+         * itself and cuts power outright; a short press runs the system KEY
+         * short-press action (`setterm powerkey short`). */
+        solar_os_power_key_request();
         break;
-    }
     case SOLAR_OS_PICOCALC_KEY_NONE:
     default:
         break;
     }
+}
+
+/* Called with keymap_mutex held. Shift+Left/Right go straight to the source,
+ * as a USB keyboard's would: the keymap never sees Shift. */
+static void publish_shift_arrow(picocalc_core_device_t *device,
+                                const solar_os_picocalc_arrow_transition_t *arrow)
+{
+    if (!arrow->shifted) {
+        /* A plain arrow whose release the controller never sent. */
+        solar_os_picocalc_key_transition_t transition;
+        if (solar_os_picocalc_keyboard_decode(&device->keyboard, SOLAR_OS_PICOCALC_STATE_RELEASED,
+                                              arrow->code, &transition) ==
+            SOLAR_OS_PICOCALC_KEY_TRANSITION) {
+            publish_transition(device, &transition);
+        }
+        return;
+    }
+    const uint16_t usage = arrow->code == SOLAR_OS_PICOCALC_CODE_LEFT ? 0x50U : 0x4fU;
+    const uint8_t modifiers = (uint8_t)((device->keyboard.held_modifiers &
+                                         (SOLAR_OS_INPUT_MOD_CTRL | SOLAR_OS_INPUT_MOD_ALT)) |
+                                        SOLAR_OS_INPUT_MOD_LEFT_SHIFT);
+    const esp_err_t err = solar_os_input_write_key(
+        device->input_source,
+        (uint16_t)(PICOCALC_CORE_SHIFT_ARROW_PHYSICAL | arrow->code),
+        usage,
+        solar_os_input_translate_hid_usage(usage, modifiers, false),
+        modifiers,
+        arrow->pressed ? SOLAR_OS_INPUT_KEY_PRESS : SOLAR_OS_INPUT_KEY_RELEASE);
+    count_publish(device, err, true);
+}
+
+static bool shift_arrows_wanted(const picocalc_core_device_t *device)
+{
+    return solar_os_picocalc_keyboard_shift_held(&device->keyboard) ||
+        solar_os_picocalc_shift_arrows_active(&device->shift_arrows);
+}
+
+/* Called with keymap_mutex held. */
+static esp_err_t poll_shift_arrows(picocalc_core_device_t *device)
+{
+    const bool shift = solar_os_picocalc_keyboard_shift_held(&device->keyboard);
+    uint8_t switches = 0xffU;
+    bool valid = false;
+    esp_err_t err = ESP_OK;
+    if (shift) {
+        uint8_t data[2] = {0};
+        err = read_register(device, SOLAR_OS_PICOCALC_REG_JOYSTICK, data);
+        if (err != ESP_OK) {
+            return err;
+        }
+        valid = solar_os_picocalc_decode_joystick(data, &switches);
+        if (!valid) {
+            device->joystick_invalid++;
+        }
+    }
+    uint8_t held = 0U;
+    if (solar_os_picocalc_keyboard_is_down(&device->keyboard, SOLAR_OS_PICOCALC_CODE_LEFT)) {
+        held |= SOLAR_OS_PICOCALC_JOYSTICK_LEFT;
+    }
+    if (solar_os_picocalc_keyboard_is_down(&device->keyboard, SOLAR_OS_PICOCALC_CODE_RIGHT)) {
+        held |= SOLAR_OS_PICOCALC_JOYSTICK_RIGHT;
+    }
+    solar_os_picocalc_arrow_transition_t arrows[2];
+    const unsigned count = solar_os_picocalc_shift_arrows_update(
+        &device->shift_arrows, shift, valid, switches, held,
+        (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS), arrows);
+    for (unsigned i = 0U; i < count; i++) {
+        publish_shift_arrow(device, &arrows[i]);
+    }
+    return ESP_OK;
 }
 
 static void refresh_battery(picocalc_core_device_t *device)
@@ -293,6 +387,9 @@ static void log_version(picocalc_core_device_t *device)
 
 static uint32_t poll_wait_ms(const picocalc_core_device_t *device)
 {
+    if (shift_arrows_wanted(device)) {
+        return SOLAR_OS_PICOCALC_SHIFT_ARROW_POLL_MS;
+    }
     const uint32_t since_entry_ms =
         (uint32_t)((xTaskGetTickCount() - device->last_entry) * portTICK_PERIOD_MS);
     const solar_os_picocalc_poll_mode_t mode = solar_os_picocalc_poll_mode(
@@ -314,6 +411,9 @@ static void worker(void *arg)
         bool activity = false;
         esp_err_t err = ESP_OK;
 
+        if (xSemaphoreTake(device->keymap_mutex, pdMS_TO_TICKS(PICOCALC_CORE_BUS_LOCK_MS)) != pdTRUE) {
+            continue;
+        }
         for (unsigned drained = 0U; drained < PICOCALC_CORE_DRAIN_MAX; drained++) {
             uint8_t entry[2] = {0};
             err = read_register(device, SOLAR_OS_PICOCALC_REG_FIFO, entry);
@@ -333,6 +433,14 @@ static void worker(void *arg)
             device->last_entry = xTaskGetTickCount();
             publish_entry(device, entry[0], entry[1]);
         }
+        if (err == ESP_OK && shift_arrows_wanted(device)) {
+            err = poll_shift_arrows(device);
+        }
+        if (err != ESP_OK && device->consecutive_errors + 1U == PICOCALC_CORE_FAULT_ERRORS) {
+            /* No key may stay held, or it would repeat forever. */
+            release_all_keys(device);
+        }
+        xSemaphoreGive(device->keymap_mutex);
 
         if (err == ESP_OK) {
             device->consecutive_errors = 0U;
@@ -348,8 +456,6 @@ static void worker(void *arg)
         } else {
             device->bus_errors++;
             if (++device->consecutive_errors == PICOCALC_CORE_FAULT_ERRORS) {
-                /* No key may stay held, or it would repeat forever. */
-                release_all_keys(device);
                 set_responding(device, false);
             }
             vTaskDelay(pdMS_TO_TICKS(PICOCALC_CORE_RETRY_MS));
@@ -393,8 +499,58 @@ static esp_err_t power_off(void *user)
     return write_register(device, SOLAR_OS_PICOCALC_REG_POWER_OFF, PICOCALC_CORE_POWER_OFF_SECONDS);
 }
 
+static esp_err_t keymap_lock(void *context)
+{
+    picocalc_core_device_t *device = context;
+    if (xSemaphoreTake(device->keymap_mutex, pdMS_TO_TICKS(PICOCALC_CORE_BUS_LOCK_MS)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (!device->active || device->stop_requested) {
+        xSemaphoreGive(device->keymap_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}
+
+static void keymap_unlock(void *context)
+{
+    picocalc_core_device_t *device = context;
+    xSemaphoreGive(device->keymap_mutex);
+}
+
+static esp_err_t keymap_prepare(void *context)
+{
+    /* The keymap service has released every published key. Forget the keys
+     * held under the old map: their releases are then ignored. */
+    reset_key_state(context);
+    return ESP_OK;
+}
+
+static esp_err_t register_keymap(picocalc_core_device_t *device)
+{
+    solar_os_input_keymap_t *defaults = solar_os_memory_alloc(
+        sizeof(*defaults), SOLAR_OS_MEMORY_EXTERNAL_PREFERRED, "keyboard-map");
+    if (defaults == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    solar_os_picocalc_default_keymap(defaults);
+    const solar_os_input_keymap_ops_t ops = {
+        .lock = keymap_lock,
+        .unlock = keymap_unlock,
+        .prepare = keymap_prepare,
+        .context = device,
+    };
+    const esp_err_t err = solar_os_input_keymap_register(device->input_source, defaults, &ops,
+                                                         &device->keymap);
+    solar_os_memory_free(defaults);
+    return err;
+}
+
 static void clear_device(picocalc_core_device_t *device)
 {
+    if (device->keymap != SOLAR_OS_INPUT_KEYMAP_INVALID) {
+        (void)solar_os_input_keymap_unregister(device->keymap);
+    }
     solar_os_power_unregister_off_provider(device);
 #if SOLAR_OS_BOARD_HAS_DISPLAY
     solar_os_board_display_clear_brightness_provider(device);
@@ -433,8 +589,9 @@ esp_err_t solar_os_picocalc_core_attach(
     strlcpy(core.name, name, sizeof(core.name));
     strlcpy(core.i2c_bus, i2c_bus, sizeof(core.i2c_bus));
     core.bus_mutex = xSemaphoreCreateMutexStatic(&core.bus_mutex_storage);
+    core.keymap_mutex = xSemaphoreCreateMutexStatic(&core.keymap_mutex_storage);
     portMUX_INITIALIZE(&core.battery_lock);
-    solar_os_picocalc_keyboard_reset(&core.keyboard);
+    reset_key_state(&core);
 
     /* Not finding the controller is not fatal: it only runs on PicoCalc power,
      * and polling picks it up as soon as it answers. */
@@ -446,6 +603,11 @@ esp_err_t solar_os_picocalc_core_attach(
 
     esp_err_t err = solar_os_input_keyboard_source_open(PICOCALC_CORE_KEYBOARD_NAME,
                                                         false, &core.input_source);
+    if (err != ESP_OK) {
+        clear_device(&core);
+        return err;
+    }
+    err = register_keymap(&core);
     if (err != ESP_OK) {
         clear_device(&core);
         return err;
@@ -478,6 +640,11 @@ esp_err_t solar_os_picocalc_core_attach(
         return ESP_ERR_NO_MEM;
     }
 
+    const esp_err_t keymap_err = solar_os_input_keymap_activate(core.keymap);
+    if (keymap_err != ESP_OK) {
+        ESP_LOGW(TAG, "keymap not activated (%s); keys are not published",
+                 esp_err_to_name(keymap_err));
+    }
     (void)solar_os_power_register_off_provider(name, power_off, &core);
 #if SOLAR_OS_BOARD_HAS_DISPLAY
     /* The panel backlight is driven by this controller, not by a GPIO. Binding
@@ -514,14 +681,15 @@ esp_err_t solar_os_picocalc_core_detach(const char *name)
 
     ESP_LOGI(TAG,
              "%s detached: %lu transitions, %lu unsupported, %lu dropped, %lu bus errors, "
-             "%lu protocol errors, %lu read retries",
+             "%lu protocol errors, %lu read retries, %lu arrow register misses",
              name,
              (unsigned long)core.transitions,
              (unsigned long)core.unsupported,
              (unsigned long)core.dropped,
              (unsigned long)core.bus_errors,
              (unsigned long)core.protocol_errors,
-             (unsigned long)core.read_retries);
+             (unsigned long)core.read_retries,
+             (unsigned long)core.joystick_invalid);
     clear_device(&core);
     return ESP_OK;
 }

@@ -332,28 +332,6 @@ void solar_os_manual_release_text(const char *text, bool owned)
     }
 }
 
-size_t solar_os_manual_count(void)
-{
-#if SOLAR_OS_PACKAGE_SERVICE_DOCS
-    const size_t external_count = solar_os_docs_manual_count();
-    if (external_count > 0U) {
-        return external_count;
-    }
-#endif
-    return solar_os_manual_embedded_count();
-}
-
-const solar_os_manual_page_t *solar_os_manual_get(size_t index)
-{
-#if SOLAR_OS_PACKAGE_SERVICE_DOCS
-    const solar_os_manual_page_t *external = solar_os_docs_manual_get(index);
-    if (external != NULL) {
-        return external;
-    }
-#endif
-    return solar_os_manual_embedded_get(index);
-}
-
 size_t solar_os_manual_embedded_count(void)
 {
     return SOLAR_OS_MANUAL_GENERATED_PAGE_COUNT;
@@ -414,12 +392,12 @@ static bool manual_alias_matches(const char *aliases, const char *name)
 
 static size_t manual_query_count(const solar_os_manual_catalog_t *catalog)
 {
-    return catalog ? catalog->count : solar_os_manual_count();
+    return catalog ? catalog->count : 0U;
 }
 
 static const solar_os_manual_page_t *manual_query_page(const solar_os_manual_catalog_t *catalog, size_t index)
 {
-    return catalog ? &catalog->pages[index] : solar_os_manual_get(index);
+    return &catalog->pages[index];
 }
 
 const solar_os_manual_page_t *solar_os_manual_catalog_find(const solar_os_manual_catalog_t *catalog,
@@ -449,9 +427,13 @@ const solar_os_manual_page_t *solar_os_manual_catalog_find(const solar_os_manual
     return match;
 }
 
-const solar_os_manual_page_t *solar_os_manual_find(const char *name)
+bool solar_os_manual_exists(const char *name)
 {
-    return solar_os_manual_catalog_find(NULL, name);
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
+    const bool found = solar_os_manual_catalog_find(&catalog, name) != NULL;
+    solar_os_manual_catalog_release(&catalog);
+    return found;
 }
 
 static bool manual_contains_ci(const char *text, const char *needle)
@@ -590,11 +572,6 @@ size_t solar_os_manual_catalog_search(const solar_os_manual_catalog_t *catalog, 
         scores[insert] = score;
     }
     return count;
-}
-
-size_t solar_os_manual_search(const char *query, const solar_os_manual_page_t **results, size_t capacity)
-{
-    return solar_os_manual_catalog_search(NULL, query, results, capacity);
 }
 
 size_t solar_os_manual_reference_count(void)

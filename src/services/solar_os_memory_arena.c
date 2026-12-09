@@ -108,6 +108,87 @@ void *solar_os_memory_arena_alloc(solar_os_memory_arena_t *a, size_t size, bool 
     return NULL;
 }
 
+/* Payload address for an aligned allocation in hole b, or 0 when it does not
+ * fit. A gap before the block must be empty or hold a whole free block; a gap
+ * after it is split off or absorbed like in solar_os_memory_arena_alloc. */
+static uintptr_t aligned_payload(const solar_os_memory_arena_block_t *b, size_t bytes,
+                                 size_t alignment, bool high)
+{
+    const uintptr_t start = (uintptr_t)b, end = start + b->span;
+    const uintptr_t mask = (uintptr_t)alignment - 1U;
+    if (b->span < ARENA_HEADER + bytes) return 0;
+    uintptr_t payload = high ? (end - bytes) & ~mask : (start + ARENA_HEADER + mask) & ~mask;
+    for (;;) {
+        if (payload < start + ARENA_HEADER || payload > end || end - payload < bytes) return 0;
+        const uintptr_t lead = payload - ARENA_HEADER - start;
+        if (lead == 0U || lead >= ARENA_HEADER + ARENA_ALIGNMENT) return payload;
+        /* The gap is too small for a free block: move one alignment step. */
+        if (high) {
+            if (payload < alignment) return 0;
+            payload -= alignment;
+        } else {
+            payload += alignment;
+        }
+    }
+}
+
+void *solar_os_memory_arena_alloc_aligned(solar_os_memory_arena_t *a, size_t size,
+                                          size_t alignment, bool resident)
+{
+    if (alignment <= ARENA_ALIGNMENT) return solar_os_memory_arena_alloc(a, size, resident);
+    if (!a || !size || (alignment & (alignment - 1U)) ||
+        size > SIZE_MAX - ARENA_HEADER - alignment) return NULL;
+    const size_t bytes = (size + 15U) & ~(size_t)15U;
+    solar_os_memory_arena_block_t *b = NULL;
+    uintptr_t payload = 0;
+    for (solar_os_memory_arena_block_t *hole = a->free_blocks; hole; hole = hole->free_next) {
+        const uintptr_t candidate = aligned_payload(hole, bytes, alignment, resident);
+        if (candidate && (!b || (resident ? candidate > payload : candidate < payload))) {
+            b = hole;
+            payload = candidate;
+        }
+    }
+    if (!b) return NULL;
+    free_remove(a, b);
+    a->free -= b->span - ARENA_HEADER;
+    solar_os_memory_arena_block_t *n = (void *)(payload - ARENA_HEADER);
+    if (n != b) {
+        /* The leading gap stays a hole. */
+        *n = (solar_os_memory_arena_block_t){
+            .previous = b, .next = b->next, .span = b->span - ((uintptr_t)n - (uintptr_t)b),
+        };
+        if (n->next) n->next->previous = n;
+        else a->last = n;
+        b->next = n;
+        b->span = (uintptr_t)n - (uintptr_t)b;
+        a->free += b->span - ARENA_HEADER;
+        free_insert(a, b);
+    }
+    const size_t needed = ARENA_HEADER + bytes;
+    const size_t remainder = n->span - needed;
+    if (remainder >= ARENA_HEADER + ARENA_ALIGNMENT) {
+        solar_os_memory_arena_block_t *tail = (void *)((uintptr_t)n + needed);
+        *tail = (solar_os_memory_arena_block_t){
+            .previous = n, .next = n->next, .span = remainder,
+        };
+        if (tail->next) tail->next->previous = tail;
+        else a->last = tail;
+        n->next = tail;
+        n->span = needed;
+        a->free += remainder - ARENA_HEADER;
+        free_insert(a, tail);
+    }
+    n->requested = size;
+    n->resident = resident;
+    n->movable = false;
+    n->owner = 0;
+    n->cookie = block_cookie(a, n);
+    a->allocations++;
+    if (resident) a->resident += size;
+    if (a->free < a->minimum_free) a->minimum_free = a->free;
+    return (void *)payload;
+}
+
 bool solar_os_memory_arena_contains(const solar_os_memory_arena_t *a, const void *p)
 {
     return p && (uintptr_t)p >= a->start && (uintptr_t)p < a->end;

@@ -24,8 +24,6 @@ esp_err_t solar_os_docs_load_page(const char *id, char **body, size_t *body_len)
 
 /* Runtime metadata from the active signed catalog. */
 bool solar_os_docs_manual_index_available(void);
-size_t solar_os_docs_manual_count(void);
-const solar_os_manual_page_t *solar_os_docs_manual_get(size_t index);
 /* Pin one immutable signed index through metadata lookup or callbacks. */
 bool solar_os_docs_manual_snapshot_acquire(solar_os_manual_catalog_t *catalog);
 void solar_os_docs_manual_snapshot_release(solar_os_manual_catalog_t *catalog);

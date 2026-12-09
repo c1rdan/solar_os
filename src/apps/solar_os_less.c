@@ -636,17 +636,23 @@ static esp_err_t less_load_file(void)
 
 static esp_err_t less_load_manual(const char *id)
 {
-    const solar_os_manual_page_t *page = solar_os_manual_find(id);
+    /* The loaded body is owned or embedded, so it outlives the snapshot. */
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
+    const solar_os_manual_page_t *page = solar_os_manual_catalog_find(&catalog, id);
+    esp_err_t err = ESP_ERR_NOT_FOUND;
     if (page == NULL || page->body == NULL) {
         less_set_message("manual entry not found");
-        return ESP_ERR_NOT_FOUND;
+    } else {
+        less_state.app_name = "man";
+        strlcpy(less_state.display_name, page->id, sizeof(less_state.display_name));
+        err = solar_os_manual_load_body(page,
+                                        &less_state.buffer,
+                                        &less_state.len,
+                                        &less_state.buffer_owned);
     }
-    less_state.app_name = "man";
-    strlcpy(less_state.display_name, page->id, sizeof(less_state.display_name));
-    return solar_os_manual_load_body(page,
-                                     &less_state.buffer,
-                                     &less_state.len,
-                                     &less_state.buffer_owned);
+    solar_os_manual_catalog_release(&catalog);
+    return err;
 }
 
 static esp_err_t less_start_common(solar_os_context_t *ctx, const char *app_name)

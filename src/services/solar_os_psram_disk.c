@@ -5,9 +5,14 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "solar_os_config.h"
 #include "solar_os_disk_image.h"
 #include "solar_os_memory.h"
 #include "spi_psram.h"
+#if SOLAR_OS_PACKAGE_EXPANSION_PSRAM_SWAP
+#include "solar_os_memory_vm.h"
+#include "solar_os_psram_swap.h"
+#endif
 
 #define PSRAM_DISK_TYPE_NAME "psram"
 #define PSRAM_DISK_NAME_MAX 12U
@@ -21,6 +26,8 @@
 
 typedef struct {
     bool attached;
+    /* The chip backs swap regions instead of the RAM disk. */
+    bool swap;
     char name[PSRAM_DISK_NAME_MAX];
     spi_psram_t *psram;
 } psram_disk_t;
@@ -201,6 +208,34 @@ static esp_err_t parse_bindings(const solar_os_expansion_binding_t *bindings, si
     return ESP_OK;
 }
 
+/* Offer the tested chip to swap first, when the build has it; otherwise, or
+ * when the swap setting declines it, mount the RAM disk. */
+static esp_err_t use_chip(const char *name, spi_psram_t *psram, uint8_t *work)
+{
+#if SOLAR_OS_PACKAGE_EXPANSION_PSRAM_SWAP
+    esp_err_t err = solar_os_psram_swap_attach(psram);
+    if (err == ESP_OK) {
+        disk.swap = true;
+        return ESP_OK;
+    }
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGI(TAG, "%s: swap setting is \"%s\"; mounting the RAM disk", name,
+                 solar_os_vm_swap_choice_name(solar_os_vm_swap_choice(NULL)));
+    } else {
+        ESP_LOGW(TAG, "%s: not usable as swap: %s; mounting the RAM disk", name, esp_err_to_name(err));
+    }
+#endif
+    const esp_err_t err_mount = solar_os_disk_image_attach_device(name, PSRAM_DISK_TYPE_NAME, &psram_device, psram,
+                                                                  spi_psram_size(psram),
+                                                                  SOLAR_OS_PSRAM_DISK_MOUNT_POINT,
+                                                                  work, PSRAM_DISK_WORK_BYTES);
+    if (err_mount != ESP_OK) {
+        ESP_LOGE(TAG, "%s: mounting %s failed: %s", name, SOLAR_OS_PSRAM_DISK_MOUNT_POINT,
+                 esp_err_to_name(err_mount));
+    }
+    return err_mount;
+}
+
 esp_err_t solar_os_psram_disk_attach(const char *name,
                                      const solar_os_expansion_binding_t *bindings,
                                      size_t binding_count)
@@ -231,13 +266,7 @@ esp_err_t solar_os_psram_disk_attach(const char *name,
         ESP_LOGE(TAG, "%s: self-test failed at %lu MHz: %s", name,
                  (unsigned long)(config.clock_hz / 1000000U), esp_err_to_name(err));
     } else {
-        err = solar_os_disk_image_attach_device(name, PSRAM_DISK_TYPE_NAME, &psram_device, psram,
-                                                spi_psram_size(psram), SOLAR_OS_PSRAM_DISK_MOUNT_POINT,
-                                                work, PSRAM_DISK_WORK_BYTES);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "%s: mounting %s failed: %s", name, SOLAR_OS_PSRAM_DISK_MOUNT_POINT,
-                     esp_err_to_name(err));
-        }
+        err = use_chip(name, psram, work);
     }
     solar_os_memory_free(work);
     if (err != ESP_OK) {
@@ -247,6 +276,12 @@ esp_err_t solar_os_psram_disk_attach(const char *name,
     disk.attached = true;
     disk.psram = psram;
     strlcpy(disk.name, name, sizeof(disk.name));
+    if (disk.swap) {
+        ESP_LOGI(TAG, "%s: %lu KiB swap (%lu MHz, write %u KiB/s, read %u KiB/s)", name,
+                 (unsigned long)(spi_psram_size(psram) / 1024U),
+                 (unsigned long)(config.clock_hz / 1000000U), write_rate, read_rate);
+        return ESP_OK;
+    }
     ESP_LOGI(TAG, "%s: %lu KiB RAM disk at %s (%lu MHz, write %u KiB/s, read %u KiB/s)", name,
              (unsigned long)(spi_psram_size(psram) / 1024U), SOLAR_OS_PSRAM_DISK_MOUNT_POINT,
              (unsigned long)(config.clock_hz / 1000000U), write_rate, read_rate);
@@ -256,6 +291,15 @@ esp_err_t solar_os_psram_disk_attach(const char *name,
 esp_err_t solar_os_psram_disk_detach(const char *name)
 {
     if (name == NULL || !disk.attached || strcmp(name, disk.name) != 0) return ESP_ERR_NOT_FOUND;
+#if SOLAR_OS_PACKAGE_EXPANSION_PSRAM_SWAP
+    if (disk.swap) {
+        const esp_err_t swap_err = solar_os_psram_swap_detach();
+        if (swap_err != ESP_OK) return swap_err;
+        spi_psram_close(disk.psram);
+        memset(&disk, 0, sizeof(disk));
+        return ESP_OK;
+    }
+#endif
     /* The volume may already be gone, for example after the shutdown unmount. */
     const esp_err_t err = solar_os_disk_image_detach_device(SOLAR_OS_PSRAM_DISK_MOUNT_POINT);
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) return err;

@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,32 +27,27 @@ static solar_os_picocalc_key_result_t decode(
     return solar_os_picocalc_keyboard_decode(kb, state, code, t);
 }
 
-static void expect_press(solar_os_picocalc_keyboard_t *kb,
-                         uint8_t code,
-                         uint8_t physical,
-                         uint8_t key,
-                         uint8_t modifiers)
+/* A FIFO entry that must produce a keymap transition for mapped. */
+static void expect(solar_os_picocalc_keyboard_t *kb,
+                   uint8_t state,
+                   uint8_t code,
+                   uint8_t mapped,
+                   bool pressed)
 {
     solar_os_picocalc_key_transition_t t = {0};
-    assert(decode(kb, PRESSED, code, &t) == SOLAR_OS_PICOCALC_KEY_TRANSITION);
-    assert(t.pressed);
-    assert(t.physical_key == physical);
-    assert(t.key == key);
-    assert(t.modifiers == modifiers);
+    assert(decode(kb, state, code, &t) == SOLAR_OS_PICOCALC_KEY_TRANSITION);
+    assert(t.pressed == pressed);
+    assert(t.code == mapped);
 }
 
-static void expect_release(solar_os_picocalc_keyboard_t *kb,
-                           uint8_t code,
-                           uint8_t physical,
-                           uint8_t key,
-                           uint8_t modifiers)
+static void expect_press(solar_os_picocalc_keyboard_t *kb, uint8_t code, uint8_t mapped)
 {
-    solar_os_picocalc_key_transition_t t = {0};
-    assert(decode(kb, RELEASED, code, &t) == SOLAR_OS_PICOCALC_KEY_TRANSITION);
-    assert(!t.pressed);
-    assert(t.physical_key == physical);
-    assert(t.key == key);
-    assert(t.modifiers == modifiers);
+    expect(kb, PRESSED, code, mapped, true);
+}
+
+static void expect_release(solar_os_picocalc_keyboard_t *kb, uint8_t code, uint8_t mapped)
+{
+    expect(kb, RELEASED, code, mapped, false);
 }
 
 static void expect_none(solar_os_picocalc_keyboard_t *kb, uint8_t state, uint8_t code)
@@ -60,10 +56,10 @@ static void expect_none(solar_os_picocalc_keyboard_t *kb, uint8_t state, uint8_t
     assert(decode(kb, state, code, &t) == SOLAR_OS_PICOCALC_KEY_NONE);
 }
 
-static void tap(solar_os_picocalc_keyboard_t *kb, uint8_t code, uint8_t key)
+static void tap(solar_os_picocalc_keyboard_t *kb, uint8_t code)
 {
-    expect_press(kb, code, code, key, 0U);
-    expect_release(kb, code, code, key, 0U);
+    expect_press(kb, code, code);
+    expect_release(kb, code, code);
     assert(kb->down_count == 0U);
 }
 
@@ -102,14 +98,16 @@ static void test_plain_key_and_repeats(void)
     solar_os_picocalc_keyboard_t kb;
     solar_os_picocalc_keyboard_reset(&kb);
 
-    expect_press(&kb, 'a', 'a', 'a', 0U);
+    expect_press(&kb, 'a', 'a');
     /* The controller's own repeats must not become extra presses. */
     expect_none(&kb, HOLD, 'a');
     expect_none(&kb, PRESSED, 'a');
     expect_none(&kb, PRESSED, 'a');
     assert(kb.down_count == 1U);
-    expect_release(&kb, 'a', 'a', 'a', 0U);
+    assert(solar_os_picocalc_keyboard_is_down(&kb, 'a'));
+    expect_release(&kb, 'a', 'a');
     assert(kb.down_count == 0U);
+    assert(!solar_os_picocalc_keyboard_is_down(&kb, 'a'));
 
     /* A release with no recorded press is ignored. */
     expect_none(&kb, RELEASED, 'a');
@@ -122,24 +120,25 @@ static void test_release_after_case_change(void)
     solar_os_picocalc_keyboard_t kb;
     solar_os_picocalc_keyboard_reset(&kb);
 
-    /* Pressed as "a", Shift goes down while it is held, released as "A". */
-    expect_press(&kb, 'a', 'a', 'a', 0U);
-    expect_none(&kb, PRESSED, MOD_SHL);
+    /* Pressed as "a", Shift goes down while it is held, released as "A":
+     * the release keeps the press's keymap code. */
+    expect_press(&kb, 'a', 'a');
+    expect_press(&kb, MOD_SHL, MOD_SHL);
     expect_none(&kb, PRESSED, 'A');
-    expect_release(&kb, 'A', 'a', 'a', 0U);
-    expect_none(&kb, RELEASED, MOD_SHL);
+    expect_release(&kb, 'A', 'a');
+    expect_release(&kb, MOD_SHL, MOD_SHL);
     assert(kb.down_count == 0U);
 
     /* Shift+1 pressed as "!" and released as "1", and the reverse. */
-    expect_none(&kb, PRESSED, MOD_SHR);
-    expect_press(&kb, '!', '1', '!', 0U);
-    expect_none(&kb, RELEASED, MOD_SHR);
-    expect_release(&kb, '1', '1', '!', 0U);
+    expect_press(&kb, MOD_SHR, MOD_SHR);
+    expect_press(&kb, '!', '!');
+    expect_release(&kb, MOD_SHR, MOD_SHR);
+    expect_release(&kb, '1', '!');
 
-    expect_press(&kb, '1', '1', '1', 0U);
-    expect_none(&kb, PRESSED, MOD_SHL);
-    expect_release(&kb, '!', '1', '1', 0U);
-    expect_none(&kb, RELEASED, MOD_SHL);
+    expect_press(&kb, '1', '1');
+    expect_press(&kb, MOD_SHL, MOD_SHL);
+    expect_release(&kb, '!', '1');
+    expect_release(&kb, MOD_SHL, MOD_SHL);
     assert(kb.down_count == 0U);
 }
 
@@ -154,17 +153,14 @@ static void test_symbol_identities(void)
     for (unsigned i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
         solar_os_picocalc_keyboard_t kb;
         solar_os_picocalc_keyboard_reset(&kb);
-        expect_press(&kb, (uint8_t)pairs[i][0], (uint8_t)pairs[i][1],
-                     (uint8_t)pairs[i][0], 0U);
-        expect_release(&kb, (uint8_t)pairs[i][1], (uint8_t)pairs[i][1],
-                       (uint8_t)pairs[i][0], 0U);
+        expect_press(&kb, (uint8_t)pairs[i][0], (uint8_t)pairs[i][0]);
+        expect_release(&kb, (uint8_t)pairs[i][1], (uint8_t)pairs[i][0]);
     }
     for (char c = 'A'; c <= 'Z'; c++) {
         solar_os_picocalc_keyboard_t kb;
         solar_os_picocalc_keyboard_reset(&kb);
-        expect_press(&kb, (uint8_t)c, (uint8_t)(c - 'A' + 'a'), (uint8_t)c, 0U);
-        expect_release(&kb, (uint8_t)(c - 'A' + 'a'), (uint8_t)(c - 'A' + 'a'),
-                       (uint8_t)c, 0U);
+        expect_press(&kb, (uint8_t)c, (uint8_t)c);
+        expect_release(&kb, (uint8_t)(c - 'A' + 'a'), (uint8_t)c);
     }
 }
 
@@ -173,53 +169,77 @@ static void test_modifiers(void)
     solar_os_picocalc_keyboard_t kb;
     solar_os_picocalc_keyboard_reset(&kb);
 
-    /* Modifier events are bookkeeping, never published. */
-    expect_none(&kb, PRESSED, MOD_CTRL);
+    /* Modifiers are transitions of their own, once per change. */
+    expect_press(&kb, MOD_CTRL, MOD_CTRL);
     assert(kb.held_modifiers == SOLAR_OS_INPUT_MOD_LEFT_CTRL);
     expect_none(&kb, HOLD, MOD_CTRL);
-    /* Ctrl is published for the consumer to turn into a control character. */
-    expect_press(&kb, 'c', 'c', 'c', SOLAR_OS_INPUT_MOD_LEFT_CTRL);
-    /* Dropping Ctrl before the key still releases with the press's modifiers. */
-    expect_none(&kb, RELEASED, MOD_CTRL);
+    expect_none(&kb, PRESSED, MOD_CTRL);
+    expect_press(&kb, 'c', 'c');
+    expect_release(&kb, MOD_CTRL, MOD_CTRL);
     assert(kb.held_modifiers == 0U);
-    expect_release(&kb, 'c', 'c', 'c', SOLAR_OS_INPUT_MOD_LEFT_CTRL);
+    expect_none(&kb, RELEASED, MOD_CTRL);
+    expect_release(&kb, 'c', 'c');
 
-    /* Shift is already applied by the controller and is not re-published. */
-    expect_none(&kb, PRESSED, MOD_SHL);
-    expect_press(&kb, 'A', 'a', 'A', 0U);
-    expect_release(&kb, 'A', 'a', 'A', 0U);
-    expect_none(&kb, RELEASED, MOD_SHL);
+    /* A lost press: the HOLD repeat stands in for it. */
+    expect(&kb, HOLD, MOD_ALT, MOD_ALT, true);
+    expect_release(&kb, MOD_ALT, MOD_ALT);
 
-    /* Shift+Up arrives as Page Up and must not become Shift+Page Up. */
-    expect_none(&kb, PRESSED, MOD_SHR);
-    expect_press(&kb, 0xd6U, 0xb5U, SOLAR_OS_KEY_PAGE_UP, 0U);
-    expect_release(&kb, 0xb5U, 0xb5U, SOLAR_OS_KEY_PAGE_UP, 0U);
-    expect_none(&kb, RELEASED, MOD_SHR);
+    /* Shift+Up arrives as Page Up with its own code; the release keeps it. */
+    expect_press(&kb, MOD_SHR, MOD_SHR);
+    assert(solar_os_picocalc_keyboard_shift_held(&kb));
+    expect_press(&kb, 0xd6U, 0xd6U);
+    expect_release(&kb, MOD_SHR, MOD_SHR);
+    assert(!solar_os_picocalc_keyboard_shift_held(&kb));
+    expect_none(&kb, PRESSED, 0xb5U);
+    expect_release(&kb, 0xb5U, 0xd6U);
 
     /* Sym has no physical key; it must not set anything. */
     expect_none(&kb, PRESSED, MOD_SYM);
+    expect_none(&kb, RELEASED, MOD_SYM);
     assert(kb.held_modifiers == 0U);
-
-    /* Ctrl and Alt together. */
-    expect_none(&kb, PRESSED, MOD_CTRL);
-    expect_none(&kb, PRESSED, MOD_ALT);
-    expect_press(&kb, 'x', 'x', 'x',
-                 SOLAR_OS_INPUT_MOD_LEFT_CTRL | SOLAR_OS_INPUT_MOD_LEFT_ALT);
+    assert(!solar_os_picocalc_keyboard_any_down(&kb));
 }
 
-static void test_alt_lowercases_letters(void)
+static void test_alt_normalisation(void)
 {
     solar_os_picocalc_keyboard_t kb;
     solar_os_picocalc_keyboard_reset(&kb);
 
     /* With Alt held the controller leaves letters uppercase. */
-    expect_none(&kb, PRESSED, MOD_ALT);
-    expect_press(&kb, 'F', 'f', 'f', SOLAR_OS_INPUT_MOD_LEFT_ALT);
-    expect_release(&kb, 'F', 'f', 'f', SOLAR_OS_INPUT_MOD_LEFT_ALT);
+    expect_press(&kb, MOD_ALT, MOD_ALT);
+    expect_press(&kb, 'F', 'f');
+    expect_release(&kb, 'F', 'f');
+    /* And turns I into Insert. */
+    expect_press(&kb, 0xd1U, 'i');
+    expect_none(&kb, PRESSED, 0xd1U);
+    expect_release(&kb, 0xd1U, 'i');
 
     /* Alt+Shift keeps the capital. */
-    expect_none(&kb, PRESSED, MOD_SHL);
-    expect_press(&kb, 'F', 'f', 'F', SOLAR_OS_INPUT_MOD_LEFT_ALT);
+    expect_press(&kb, MOD_SHL, MOD_SHL);
+    expect_press(&kb, 'F', 'F');
+    expect_release(&kb, 'F', 'F');
+    expect_press(&kb, 0xd1U, 'I');
+    expect_release(&kb, 0xd1U, 'I');
+    expect_release(&kb, MOD_SHL, MOD_SHL);
+
+    /* Alt released before I: the controller releases plain "i". */
+    expect_press(&kb, 0xd1U, 'i');
+    expect_release(&kb, MOD_ALT, MOD_ALT);
+    expect_release(&kb, 'i', 'i');
+
+    /* Shift+Enter is Insert on the Enter key. */
+    expect_press(&kb, MOD_SHL, MOD_SHL);
+    expect_press(&kb, 0xd1U, 0xd1U);
+    expect_release(&kb, MOD_SHL, MOD_SHL);
+    expect_none(&kb, PRESSED, 0x0aU);
+    expect_release(&kb, 0x0aU, 0xd1U);
+
+    /* Alt pressed while Shift+Enter is held still releases the Enter key. */
+    expect_press(&kb, MOD_SHL, MOD_SHL);
+    expect_press(&kb, 0xd1U, 0xd1U);
+    expect_press(&kb, MOD_ALT, MOD_ALT);
+    expect_release(&kb, 0xd1U, 0xd1U);
+    assert(kb.down_count == 0U);
 }
 
 static void test_special_keys(void)
@@ -227,26 +247,22 @@ static void test_special_keys(void)
     solar_os_picocalc_keyboard_t kb;
     solar_os_picocalc_keyboard_reset(&kb);
 
-    tap(&kb, 0x0aU, SOLAR_OS_KEY_ENTER);
-    tap(&kb, 0x08U, '\b');
-    tap(&kb, 0x09U, '\t');
-    tap(&kb, ' ', ' ');
-    tap(&kb, 0xb1U, SOLAR_OS_KEY_ESCAPE);
-    tap(&kb, 0xb5U, SOLAR_OS_KEY_UP);
-    tap(&kb, 0xb6U, SOLAR_OS_KEY_DOWN);
-    tap(&kb, 0xb4U, SOLAR_OS_KEY_LEFT);
-    tap(&kb, 0xb7U, SOLAR_OS_KEY_RIGHT);
-    tap(&kb, 0xd4U, SOLAR_OS_KEY_DELETE);
+    static const uint8_t codes[] = {
+        0x0aU, 0x08U, 0x09U, ' ', 0xb1U, 0xb5U, 0xb6U, 0xb4U, 0xb7U, 0xd4U,
+        0xd5U, 0xd2U, 0xd6U, 0xd7U, 0xd0U, 0xd1U, 0xc1U,
+    };
+    for (unsigned i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        tap(&kb, codes[i]);
+    }
 
     /* Shifted forms share the physical key's identity. */
-    expect_press(&kb, 0xd5U, 0xd4U, SOLAR_OS_KEY_END, 0U);
-    expect_release(&kb, 0xd5U, 0xd4U, SOLAR_OS_KEY_END, 0U);
-    expect_press(&kb, 0xd2U, 0x09U, SOLAR_OS_KEY_HOME, 0U);
-    expect_release(&kb, 0xd2U, 0x09U, SOLAR_OS_KEY_HOME, 0U);
-    expect_press(&kb, 0xd7U, 0xb6U, SOLAR_OS_KEY_PAGE_DOWN, 0U);
-    expect_release(&kb, 0xd7U, 0xb6U, SOLAR_OS_KEY_PAGE_DOWN, 0U);
-    expect_press(&kb, 0xd0U, 0xb1U, SOLAR_OS_KEY_APP_EXIT, 0U);
-    expect_release(&kb, 0xd0U, 0xb1U, SOLAR_OS_KEY_APP_EXIT, 0U);
+    expect_press(&kb, 0xd5U, 0xd5U);
+    expect_none(&kb, PRESSED, 0xd4U);
+    expect_release(&kb, 0xd4U, 0xd5U);
+    expect_press(&kb, 0xd2U, 0xd2U);
+    expect_release(&kb, 0x09U, 0xd2U);
+    expect_press(&kb, 0xd0U, 0xd0U);
+    expect_release(&kb, 0xb1U, 0xd0U);
     assert(kb.down_count == 0U);
 }
 
@@ -255,36 +271,26 @@ static void test_function_keys(void)
     solar_os_picocalc_keyboard_t kb;
     solar_os_picocalc_keyboard_reset(&kb);
 
-    /* The unshifted row is F1..F5. */
-    for (uint8_t i = 0; i < 5U; i++) {
-        tap(&kb, (uint8_t)(0x81U + i), (uint8_t)(SOLAR_OS_KEY_F1 + i));
+    /* The unshifted row is F1..F5; Shift+F1..F5 report F6..F10 (F10 is 0x90,
+     * apart from F1..F9). */
+    for (uint8_t i = 0; i < 9U; i++) {
+        tap(&kb, (uint8_t)(0x81U + i));
     }
-    /* Shift+F1..F5 report F6..F10 (F10 is 0x90, apart from F1..F9) and share
-     * the unshifted key's physical identity. */
-    for (uint8_t i = 0; i < 4U; i++) {
-        const uint8_t shifted = (uint8_t)(0x86U + i);
-        const uint8_t physical = (uint8_t)(0x81U + i);
-        const uint8_t key = (uint8_t)(SOLAR_OS_KEY_F6 + i);
-        expect_press(&kb, shifted, physical, key, 0U);
-        expect_release(&kb, shifted, physical, key, 0U);
-    }
-    expect_press(&kb, 0x90U, 0x85U, SOLAR_OS_KEY_F10, 0U);
-    expect_release(&kb, 0x90U, 0x85U, SOLAR_OS_KEY_F10, 0U);
-    assert(kb.down_count == 0U);
+    tap(&kb, 0x90U);
 
-    /* Pressed as Shift+F1 and released after Shift went up: still F1's key. */
-    expect_press(&kb, 0x86U, 0x81U, SOLAR_OS_KEY_F6, 0U);
-    expect_release(&kb, 0x81U, 0x81U, SOLAR_OS_KEY_F6, 0U);
-    /* And pressed as F5, released as Shift+F5 (F10). */
-    expect_press(&kb, 0x85U, 0x85U, SOLAR_OS_KEY_F5, 0U);
-    expect_release(&kb, 0x90U, 0x85U, SOLAR_OS_KEY_F5, 0U);
+    /* Pressed as Shift+F1 and released after Shift went up: still F6. */
+    expect_press(&kb, 0x86U, 0x86U);
+    expect_release(&kb, 0x81U, 0x86U);
+    /* And pressed as F5, released as Shift+F5 (F10): still F5. */
+    expect_press(&kb, 0x85U, 0x85U);
+    expect_release(&kb, 0x90U, 0x85U);
     assert(kb.down_count == 0U);
 
     /* A function key sends HOLD once held; it is not a repeat press. */
-    expect_press(&kb, 0x82U, 0x82U, SOLAR_OS_KEY_F2, 0U);
+    expect_press(&kb, 0x82U, 0x82U);
     expect_none(&kb, HOLD, 0x82U);
     expect_none(&kb, HOLD, 0x82U);
-    expect_release(&kb, 0x82U, 0x82U, SOLAR_OS_KEY_F2, 0U);
+    expect_release(&kb, 0x82U, 0x82U);
 }
 
 static void test_unsupported_and_power(void)
@@ -293,15 +299,11 @@ static void test_unsupported_and_power(void)
     solar_os_picocalc_keyboard_reset(&kb);
     solar_os_picocalc_key_transition_t t;
 
-    /* Insert and the joystick buttons have no SolarOS logical key. */
-    assert(decode(&kb, PRESSED, 0xd1U, &t) == SOLAR_OS_PICOCALC_KEY_UNSUPPORTED);
+    /* Codes the default keymap does not know. */
     assert(decode(&kb, PRESSED, 0x06U, &t) == SOLAR_OS_PICOCALC_KEY_UNSUPPORTED);
     assert(decode(&kb, PRESSED, 0x11U, &t) == SOLAR_OS_PICOCALC_KEY_UNSUPPORTED);
+    assert(decode(&kb, PRESSED, 0xe0U, &t) == SOLAR_OS_PICOCALC_KEY_UNSUPPORTED);
     assert(kb.down_count == 0U);
-
-    /* Caps Lock is applied by the controller. */
-    expect_none(&kb, PRESSED, 0xc1U);
-    expect_none(&kb, RELEASED, 0xc1U);
 
     /* The power key reports once per press and is never tracked as held. */
     assert(decode(&kb, PRESSED, 0x91U, &t) == SOLAR_OS_PICOCALC_KEY_POWER);
@@ -310,7 +312,7 @@ static void test_unsupported_and_power(void)
     assert(kb.down_count == 0U);
 }
 
-static void test_overflow_and_pop_down(void)
+static void test_overflow(void)
 {
     solar_os_picocalc_keyboard_t kb;
     solar_os_picocalc_keyboard_reset(&kb);
@@ -329,19 +331,10 @@ static void test_overflow_and_pop_down(void)
     }
     assert(pressed == SOLAR_OS_PICOCALC_KEYS_DOWN_MAX);
     assert(kb.down_count == SOLAR_OS_PICOCALC_KEYS_DOWN_MAX);
-    expect_release(&kb, 'a', 'a', 'a', 0U);
+    expect_release(&kb, 'a', 'a');
     expect_none(&kb, RELEASED, 'z');
-    expect_press(&kb, 'z', 'z', 'z', 0U);
-    pressed = (uint8_t)kb.down_count;
-
-    unsigned released = 0U;
-    while (solar_os_picocalc_keyboard_pop_down(&kb, &t)) {
-        assert(!t.pressed);
-        released++;
-    }
-    assert(released == pressed);
-    assert(kb.down_count == 0U);
-    assert(!solar_os_picocalc_keyboard_pop_down(&kb, &t));
+    expect_press(&kb, 'z', 'z');
+    assert(solar_os_picocalc_keyboard_any_down(&kb));
 }
 
 static void test_null_arguments(void)
@@ -352,7 +345,131 @@ static void test_null_arguments(void)
     solar_os_picocalc_keyboard_reset(&kb);
     assert(decode(NULL, PRESSED, 'a', &t) == SOLAR_OS_PICOCALC_KEY_NONE);
     assert(decode(&kb, PRESSED, 'a', NULL) == SOLAR_OS_PICOCALC_KEY_NONE);
-    assert(!solar_os_picocalc_keyboard_pop_down(NULL, &t));
+    assert(!solar_os_picocalc_keyboard_shift_held(NULL));
+    assert(!solar_os_picocalc_keyboard_is_down(NULL, 'a'));
+    solar_os_picocalc_default_keymap(NULL);
+    assert(!solar_os_picocalc_decode_joystick(NULL, &(uint8_t){0}));
+    assert(solar_os_picocalc_shift_arrows_update(NULL, true, true, 0U, 0U, 0U, NULL) == 0U);
+}
+
+static void test_default_keymap_codes(void)
+{
+    static solar_os_input_keymap_t map;
+    solar_os_picocalc_default_keymap(&map);
+    assert(map.rows == 0U && map.cols == 0U);
+    assert(map.slot_count > 100U && map.slot_count <= SOLAR_OS_INPUT_KEYMAP_KEY_MAX);
+
+    /* Every code the decoder accepts has a keymap slot, and the reverse. */
+    for (unsigned code = 1U; code < 256U; code++) {
+        if (code == 0xa4U || code == 0x91U) {
+            continue;
+        }
+        bool slot = false;
+        for (unsigned i = 1U; i <= map.slot_count; i++) {
+            slot = slot || map.physical[i] == code;
+        }
+        solar_os_picocalc_keyboard_t kb;
+        solar_os_picocalc_key_transition_t t;
+        solar_os_picocalc_keyboard_reset(&kb);
+        const solar_os_picocalc_key_result_t result = decode(&kb, PRESSED, (uint8_t)code, &t);
+        assert(slot == (result == SOLAR_OS_PICOCALC_KEY_TRANSITION));
+    }
+}
+
+/* Shift+Left/Right sampler. Switch bits are active low. */
+#define JS_IDLE 0xffU
+#define JS_LEFT (uint8_t)~0x08U
+#define JS_RIGHT (uint8_t)~0x01U
+#define RELEASE_MS SOLAR_OS_PICOCALC_SHIFT_ARROW_RELEASE_MS
+
+static unsigned arrows(solar_os_picocalc_shift_arrows_t *a, bool shift, bool valid,
+                       uint8_t switches, uint8_t held, uint32_t now,
+                       solar_os_picocalc_arrow_transition_t out[2])
+{
+    memset(out, 0, 2U * sizeof(out[0]));
+    return solar_os_picocalc_shift_arrows_update(a, shift, valid, switches, held, now, out);
+}
+
+static void test_joystick_register(void)
+{
+    uint8_t switches = 0U;
+    const uint8_t reply[2] = {0x0dU, 0xf7U};
+    assert(solar_os_picocalc_decode_joystick(reply, &switches) && switches == 0xf7U);
+    const uint8_t other[2] = {0x0bU, 0x55U};
+    switches = 0x12U;
+    assert(!solar_os_picocalc_decode_joystick(other, &switches) && switches == 0x12U);
+}
+
+static void test_shift_arrows(void)
+{
+    solar_os_picocalc_shift_arrows_t a;
+    solar_os_picocalc_arrow_transition_t out[2];
+    solar_os_picocalc_shift_arrows_reset(&a);
+
+    /* Shift alone: nothing. */
+    assert(arrows(&a, true, true, JS_IDLE, 0U, 1000U, out) == 0U);
+    /* Left seen: a Shift+Left press. */
+    assert(arrows(&a, true, true, JS_LEFT, 0U, 1004U, out) == 1U);
+    assert(out[0].code == 0xb4U && out[0].pressed && out[0].shifted);
+    assert(solar_os_picocalc_shift_arrows_active(&a));
+    /* The register reads idle on the controller's non-scanning passes; that
+     * is not a release. */
+    for (uint32_t t = 1008U; t <= 1004U + RELEASE_MS; t += 4U) {
+        assert(arrows(&a, true, true, (t / 20U) % 2U ? JS_LEFT : JS_IDLE, 0U, t, out) == 0U);
+    }
+    /* Invalid samples are ignored. */
+    assert(arrows(&a, true, false, 0U, 0U, 1070U, out) == 0U);
+    /* Not seen for longer than the release time: released. */
+    const uint32_t last = a.last_seen_ms[1];
+    assert(arrows(&a, true, true, JS_IDLE, 0U, last + RELEASE_MS, out) == 0U);
+    assert(arrows(&a, true, true, JS_IDLE, 0U, last + RELEASE_MS + 1U, out) == 1U);
+    assert(out[0].code == 0xb4U && !out[0].pressed && out[0].shifted);
+    assert(a.down == 0U && solar_os_picocalc_shift_arrows_active(&a));
+
+    /* Shift released while Right is held: released at once. */
+    assert(arrows(&a, true, true, JS_RIGHT, 0U, 2000U, out) == 1U);
+    assert(out[0].code == 0xb7U && out[0].pressed);
+    assert(arrows(&a, false, false, JS_IDLE, 0U, 2004U, out) == 1U);
+    assert(out[0].code == 0xb7U && !out[0].pressed && out[0].shifted);
+
+    /* Both arrows. */
+    assert(arrows(&a, true, true, JS_LEFT & JS_RIGHT, 0U, 3000U, out) == 2U);
+    assert(out[0].code == 0xb7U && out[1].code == 0xb4U && out[0].pressed && out[1].pressed);
+    assert(arrows(&a, false, true, JS_IDLE, 0U, 3004U, out) == 2U);
+    assert(!solar_os_picocalc_shift_arrows_active(&a));
+    /* Without Shift nothing is sampled or pressed. */
+    assert(arrows(&a, false, true, JS_LEFT, 0U, 3008U, out) == 0U);
+
+    /* A later Shift press starts its own timing: a plain arrow held before it
+     * is not released by an old timestamp. */
+    assert(arrows(&a, true, true, JS_LEFT, SOLAR_OS_PICOCALC_JOYSTICK_LEFT, 90000U, out) == 0U);
+    assert(arrows(&a, true, true, JS_IDLE, SOLAR_OS_PICOCALC_JOYSTICK_LEFT, 90004U, out) == 0U);
+}
+
+static void test_shift_arrows_plain_arrow_held(void)
+{
+    solar_os_picocalc_shift_arrows_t a;
+    solar_os_picocalc_arrow_transition_t out[2];
+    solar_os_picocalc_shift_arrows_reset(&a);
+    const uint8_t held_left = SOLAR_OS_PICOCALC_JOYSTICK_LEFT;
+
+    /* Left pressed before Shift and still held: not a second press. */
+    assert(arrows(&a, true, true, JS_LEFT, held_left, 5000U, out) == 0U);
+    for (uint32_t t = 5004U; t <= 5200U; t += 4U) {
+        assert(arrows(&a, true, true, (t / 20U) % 2U ? JS_LEFT : JS_IDLE, held_left, t, out) == 0U);
+    }
+    /* Let go under Shift: the decoder is told to release it. */
+    const uint32_t last = a.last_seen_ms[1];
+    assert(arrows(&a, true, true, JS_IDLE, held_left, last + RELEASE_MS + 1U, out) == 1U);
+    assert(out[0].code == 0xb4U && !out[0].pressed && !out[0].shifted);
+
+    /* Without a valid sample (firmware without the register) a held arrow is
+     * never released by timeout. */
+    solar_os_picocalc_shift_arrows_reset(&a);
+    assert(arrows(&a, false, false, 0U, held_left, 6000U, out) == 0U);
+    for (uint32_t t = 6000U; t <= 6400U; t += 4U) {
+        assert(arrows(&a, true, false, 0U, held_left, t, out) == 0U);
+    }
 }
 
 static void test_lcd_backlight_register(void)
@@ -470,20 +587,19 @@ static void test_any_down(void)
     assert(!solar_os_picocalc_keyboard_any_down(NULL));
     assert(!solar_os_picocalc_keyboard_any_down(&kb));
 
-    expect_press(&kb, 'a', 'a', 'a', 0U);
+    expect_press(&kb, 'a', 'a');
     assert(solar_os_picocalc_keyboard_any_down(&kb));
-    expect_release(&kb, 'a', 'a', 'a', 0U);
+    expect_release(&kb, 'a', 'a');
     assert(!solar_os_picocalc_keyboard_any_down(&kb));
 
     /* A modifier on its own counts: the next key follows soon. */
-    expect_none(&kb, PRESSED, MOD_CTRL);
+    expect_press(&kb, MOD_CTRL, MOD_CTRL);
     assert(solar_os_picocalc_keyboard_any_down(&kb));
-    expect_none(&kb, RELEASED, MOD_CTRL);
+    expect_release(&kb, MOD_CTRL, MOD_CTRL);
     assert(!solar_os_picocalc_keyboard_any_down(&kb));
 
-    /* Sym, Caps Lock and the power key are not tracked. */
+    /* Sym and the power key are not tracked. */
     expect_none(&kb, PRESSED, MOD_SYM);
-    expect_none(&kb, PRESSED, 0xc1U);
     solar_os_picocalc_key_transition_t t = {0};
     assert(decode(&kb, PRESSED, 0x91U, &t) == SOLAR_OS_PICOCALC_KEY_POWER);
     assert(!solar_os_picocalc_keyboard_any_down(&kb));
@@ -586,26 +702,26 @@ static void test_poll_follows_keys(void)
     assert(WAIT_AFTER(linger, true) == SOLAR_OS_PICOCALC_POLL_SCREEN_OFF_MS);
 
     /* Ctrl held for a long time before C: still fast when C comes. */
-    expect_none(&kb, PRESSED, MOD_CTRL);
+    expect_press(&kb, MOD_CTRL, MOD_CTRL);
     assert(WAIT_AFTER(5U * linger, false) == SOLAR_OS_PICOCALC_POLL_FAST_MS);
-    expect_press(&kb, 'c', 'c', 'c', SOLAR_OS_INPUT_MOD_LEFT_CTRL);
-    expect_none(&kb, RELEASED, MOD_CTRL);
+    expect_press(&kb, 'c', 'c');
+    expect_release(&kb, MOD_CTRL, MOD_CTRL);
     /* C still held: its release must be seen quickly. */
     assert(WAIT_AFTER(5U * linger, false) == SOLAR_OS_PICOCALC_POLL_FAST_MS);
-    expect_release(&kb, 'c', 'c', 'c', SOLAR_OS_INPUT_MOD_LEFT_CTRL);
+    expect_release(&kb, 'c', 'c');
     assert(WAIT_AFTER(0U, false) == SOLAR_OS_PICOCALC_POLL_FAST_MS);
     assert(WAIT_AFTER(linger, false) == SOLAR_OS_PICOCALC_POLL_IDLE_MS);
 
     /* A held arrow key, re-sent by the controller as HOLD. */
-    expect_press(&kb, 0xb5U, 0xb5U, SOLAR_OS_KEY_UP, 0U);
+    expect_press(&kb, 0xb5U, 0xb5U);
     expect_none(&kb, HOLD, 0xb5U);
     assert(WAIT_AFTER(5U * linger, true) == SOLAR_OS_PICOCALC_POLL_FAST_MS);
-    expect_release(&kb, 0xb5U, 0xb5U, SOLAR_OS_KEY_UP, 0U);
+    expect_release(&kb, 0xb5U, 0xb5U);
     assert(WAIT_AFTER(linger, true) == SOLAR_OS_PICOCALC_POLL_SCREEN_OFF_MS);
 
     /* Losing the controller resets the decoder, so polling slows again. */
-    expect_press(&kb, 'q', 'q', 'q', 0U);
-    expect_none(&kb, PRESSED, MOD_ALT);
+    expect_press(&kb, 'q', 'q');
+    expect_press(&kb, MOD_ALT, MOD_ALT);
     solar_os_picocalc_keyboard_reset(&kb);
     assert(WAIT_AFTER(linger, false) == SOLAR_OS_PICOCALC_POLL_IDLE_MS);
 #undef WAIT_AFTER
@@ -619,11 +735,15 @@ int main(void)
     test_release_after_case_change();
     test_symbol_identities();
     test_modifiers();
-    test_alt_lowercases_letters();
+    test_alt_normalisation();
     test_special_keys();
     test_function_keys();
     test_unsupported_and_power();
-    test_overflow_and_pop_down();
+    test_overflow();
+    test_default_keymap_codes();
+    test_joystick_register();
+    test_shift_arrows();
+    test_shift_arrows_plain_arrow_held();
     test_null_arguments();
     test_lcd_backlight_register();
     test_keyboard_backlight_register();

@@ -312,6 +312,10 @@ job for periodic polling.
 | `mem` | `mem reclaim` | Ask registered owners to release rebuildable idle data, compact eligible buffers, and show recovered bytes and the largest free block before and after. |
 | `mem` | `mem compact` | Compact unpinned movable buffers and show the largest free block before and after. Raw pointers, DMA and stacks stay fixed. |
 | `mem` | `mem owners` | Show managed-region bytes, allocation counts, movable bytes and largest object by owner tag. Display shells under 56 columns show the byte count and tag on one line per owner. SDK-region totals remain in `mem policy`. |
+| `mem` | `mem swap` | Show the swap device and setting, the swap-region window, and each region's owner, size, state and swap counts. Only builds with virtual memory (the `picocalc` flavor) have swap. |
+| `mem` | `mem swap out` | Move every idle swap region to the swap device now. A region comes back on its next use. |
+| `mem` | `mem swap test [count]` | Swap a 128 KiB scratch region out and back `count` times (default 20), checking its data each time, and show the time each way. |
+| `mem` | `mem swap use auto\|psram\|sd [MB]\|off` | Choose the swap device and save the choice. `auto`, the default, uses a secondary SPI PSRAM chip when the board has one and never the SD card. `sd` keeps swap in a contiguous `/sdcard/.solaros.swap` file of `MB` MiB (1 to 64, default 8), which wears the card. A change that cannot apply now applies after a reboot. |
 | `top` | `top` | Print a one-shot cumulative FreeRTOS task snapshot. Use `ltop` for live interval CPU, memory, and stack monitoring. |
 | `sleep` | `sleep` | Enter explicit light sleep. |
 | `deepsleep` | `deepsleep` | Turn off the ESP32 radios and enter deep sleep. KEY, an armed RTC or scheduled timer, or RESET starts a fresh boot. |
@@ -573,7 +577,9 @@ built-in daylight-saving alias.
 
 `setterm powerkey` shows both effective KEY actions. Configure the gestures
 independently, or use the `powerkey short` and `powerkey long` rows in the
-`setterm` TUI:
+`setterm` TUI. On the Clockwork PicoCalc, a short press of the mainboard power
+key also runs the `short` action (`suspend` by default) and resumes a
+suspended screen; holding it always cuts power:
 
 ```text
 setterm powerkey short enter

@@ -3,9 +3,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "solar_os_input_keymap_types_v1.h"
+
 /* Protocol helpers for the Clockwork PicoCalc keyboard and power controller:
- * the key FIFO decoder, the backlight register encodings and the battery
- * register. Pure logic with no hardware access, so it is host-testable.
+ * the key FIFO decoder, the default source keymap, the Shift+arrow sampler,
+ * the backlight register encodings and the battery register. Pure logic with
+ * no hardware access, so it is host-testable.
  *
  * Key FIFO decoder.
  *
@@ -22,9 +25,14 @@
  *  - Printable keys are re-sent as PRESSED about every 100 ms while held and
  *    other keys are re-sent as HOLD. SolarOS owns auto-repeat, so repeats of a
  *    key that is already down are dropped.
- *  - Modifiers arrive as ordinary key events. Shift is not published: the
- *    controller has already applied it, and re-applying it would turn its
- *    Shift+Up (Page Up) into Shift+Page Up.
+ *  - Modifiers arrive as ordinary key events, repeated as HOLD while held.
+ *
+ * Each transition carries a keymap code: the controller code the key had when
+ * it was pressed, normalised as below. The source keymap is indexed by these
+ * codes, so "a" and "A", or Up and Page Up, are separate keymap entries, and a
+ * release always reuses its press's code. Normalisation: with Alt held and no
+ * Shift the controller leaves letters uppercase and turns Alt+I into Insert;
+ * both are reported as the lowercase letter.
  */
 
 #define SOLAR_OS_PICOCALC_STATE_IDLE 0U
@@ -32,39 +40,40 @@
 #define SOLAR_OS_PICOCALC_STATE_HOLD 2U
 #define SOLAR_OS_PICOCALC_STATE_RELEASED 3U
 
+/* Controller key codes used outside the codec. */
+#define SOLAR_OS_PICOCALC_CODE_LEFT 0xb4U
+#define SOLAR_OS_PICOCALC_CODE_RIGHT 0xb7U
+
 #define SOLAR_OS_PICOCALC_KEYS_DOWN_MAX 24U
 
 typedef struct {
+    /* Canonical physical identity, used to pair a release with its press. */
     uint8_t id;
-    uint8_t key;
-    uint8_t modifiers;
+    /* Keymap code recorded at press time. */
+    uint8_t code;
 } solar_os_picocalc_down_key_t;
 
 typedef struct {
-    /* HID modifier bits for the modifier keys currently held. */
+    /* HID modifier bits for the modifier keys currently held, Shift included. */
     uint8_t held_modifiers;
     uint8_t down_count;
     solar_os_picocalc_down_key_t down[SOLAR_OS_PICOCALC_KEYS_DOWN_MAX];
 } solar_os_picocalc_keyboard_t;
 
 typedef struct {
-    /* Canonical physical key identity. Never zero. */
-    uint8_t physical_key;
-    /* SolarOS logical key byte: an ASCII character or a SOLAR_OS_KEY_* code. */
-    uint8_t key;
-    /* HID modifier bits to publish with the key (Ctrl and Alt only). */
-    uint8_t modifiers;
+    /* Keymap code: the physical key ID handed to the source keymap. */
+    uint8_t code;
     bool pressed;
 } solar_os_picocalc_key_transition_t;
 
 typedef enum {
-    /* Empty FIFO entry, a modifier or lock change, or a repeat to ignore. */
+    /* Empty FIFO entry, a repeat to ignore, or a key that is not tracked. */
     SOLAR_OS_PICOCALC_KEY_NONE,
-    /* Publish the transition. */
+    /* Hand the transition to the source keymap. */
     SOLAR_OS_PICOCALC_KEY_TRANSITION,
-    /* A real key that SolarOS has no logical code for. */
+    /* A code the default keymap has no entry for. */
     SOLAR_OS_PICOCALC_KEY_UNSUPPORTED,
-    /* The mainboard power key was pressed. */
+    /* The mainboard power key was pressed (short press only). */
     SOLAR_OS_PICOCALC_KEY_POWER,
 } solar_os_picocalc_key_result_t;
 
@@ -83,14 +92,88 @@ solar_os_picocalc_key_result_t solar_os_picocalc_keyboard_decode(
     uint8_t code,
     solar_os_picocalc_key_transition_t *transition);
 
-/* Release every tracked key and return its release transitions one at a time.
- * Used when the controller stops answering so no key is left held. */
-bool solar_os_picocalc_keyboard_pop_down(
-    solar_os_picocalc_keyboard_t *keyboard,
-    solar_os_picocalc_key_transition_t *transition);
-
 /* True while any key or modifier is tracked as down. */
 bool solar_os_picocalc_keyboard_any_down(const solar_os_picocalc_keyboard_t *keyboard);
+
+/* True while either Shift key is held. */
+bool solar_os_picocalc_keyboard_shift_held(const solar_os_picocalc_keyboard_t *keyboard);
+
+/* True while the key with this keymap code's physical identity is down. */
+bool solar_os_picocalc_keyboard_is_down(const solar_os_picocalc_keyboard_t *keyboard,
+                                        uint8_t code);
+
+/* Default source keymap. Physical IDs are keymap codes; there is no matrix.
+ * Printable codes carry their character and the HID usage of the key that
+ * types it; navigation, editing and function keys carry only a usage, so the
+ * input service resolves Ctrl and Alt combinations (Ctrl+Alt+Del, Ctrl++)
+ * exactly as for a USB keyboard. Ctrl and Alt map to the left modifiers. The
+ * Shift keys and Caps Lock have entries but no output: the controller has
+ * already applied them, and a published Shift would turn its Page Up into
+ * Shift+Page Up. Break (Shift+Esc) closes the foreground app. */
+void solar_os_picocalc_default_keymap(solar_os_input_keymap_t *map);
+
+/* Shift+Left/Right.
+ *
+ * The controller sends nothing for Shift+Left or Shift+Right: the arrows have
+ * no shifted symbol, and an empty symbol is never queued. The arrow switches
+ * are readable in register 0x0d (active low: bit 0 Right, bit 3 Left), but the
+ * controller rewrites that register to 0xff at the start of every pass of its
+ * main loop and only refills it on the passes that scan, so a sample shows a
+ * held arrow only part of the time. While Shift is held the driver samples it
+ * faster than that window and treats an arrow as released once no sample has
+ * shown it for SOLAR_OS_PICOCALC_SHIFT_ARROW_RELEASE_MS.
+ *
+ * The sampler also releases an arrow that was pressed before Shift and let go
+ * while Shift was held: the controller never reports that release either. */
+#define SOLAR_OS_PICOCALC_REG_JOYSTICK 0x0dU
+#define SOLAR_OS_PICOCALC_JOYSTICK_RIGHT 0x01U
+#define SOLAR_OS_PICOCALC_JOYSTICK_LEFT 0x08U
+#define SOLAR_OS_PICOCALC_SHIFT_ARROW_POLL_MS 4U
+#define SOLAR_OS_PICOCALC_SHIFT_ARROW_RELEASE_MS 60U
+
+typedef struct {
+    /* Shift was held at the previous update, and a valid sample has been read
+     * since it went down. */
+    bool shift;
+    bool sampled;
+    /* Arrows published as Shift+arrow (JOYSTICK_* bits). */
+    uint8_t down;
+    /* When Shift went down, and when each arrow (0 Right, 1 Left) was last
+     * sampled down. */
+    uint32_t shift_ms;
+    uint32_t last_seen_ms[2];
+} solar_os_picocalc_shift_arrows_t;
+
+typedef struct {
+    /* SOLAR_OS_PICOCALC_CODE_LEFT or _RIGHT. */
+    uint8_t code;
+    bool pressed;
+    /* True: a Shift+arrow press or release to publish. False: the release of
+     * a plain arrow the key decoder still holds; feed it to the decoder. */
+    bool shifted;
+} solar_os_picocalc_arrow_transition_t;
+
+void solar_os_picocalc_shift_arrows_reset(solar_os_picocalc_shift_arrows_t *arrows);
+
+/* Decode a register 0x0d reply {0x0d, bits}; false when it answers some other
+ * register. */
+bool solar_os_picocalc_decode_joystick(const uint8_t data[2], uint8_t *switches);
+
+/* Feed one sample (switches active low, as read) taken at now_ms. held is the
+ * JOYSTICK_* mask of plain arrows the key decoder holds. Writes up to two
+ * transitions and returns how many. Call with shift_held false once Shift goes
+ * up to release whatever is still down. */
+unsigned solar_os_picocalc_shift_arrows_update(solar_os_picocalc_shift_arrows_t *arrows,
+                                               bool shift_held,
+                                               bool sample_valid,
+                                               uint8_t switches,
+                                               uint8_t held,
+                                               uint32_t now_ms,
+                                               solar_os_picocalc_arrow_transition_t out[2]);
+
+/* True while the sampler needs updates: Shift was down at the last update or
+ * a Shift+arrow is held. */
+bool solar_os_picocalc_shift_arrows_active(const solar_os_picocalc_shift_arrows_t *arrows);
 
 /* Key FIFO polling. The controller has no interrupt line, so the host polls,
  * and each poll keeps the CPU out of light sleep for the whole transfer.

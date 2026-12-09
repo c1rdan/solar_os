@@ -75,6 +75,11 @@ void solar_os_power_poll(void);
 esp_err_t solar_os_power_set_idle_sleep_ms(uint32_t idle_sleep_ms);
 esp_err_t solar_os_power_set_key_action(solar_os_power_key_action_t action);
 esp_err_t solar_os_power_set_key_long_action(solar_os_power_key_action_t action);
+/* A power button reported by a driver (the PicoCalc's mainboard key) asks for
+ * a KEY short press. Safe from any task; the runtime takes the request on its
+ * next pass and resumes a suspended screen or runs the short-press action. */
+void solar_os_power_key_request(void);
+bool solar_os_power_key_take_request(void);
 void solar_os_power_note_activity(uint32_t now_ms);
 bool solar_os_power_should_idle_sleep(uint32_t now_ms);
 void solar_os_power_note_sleep_enter(uint32_t now_ms);

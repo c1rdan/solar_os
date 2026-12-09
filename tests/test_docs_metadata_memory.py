@@ -7,6 +7,34 @@ from test_foreground_presenter import production_functions
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# A swap region whose memory is always there: it records entering, leaving and
+# losing, which is what the docs index must get right.
+FAKE_REGION = r'''
+#define DOCS_INDEX_SWAP_IN_WAIT_MS 3000U
+typedef struct solar_os_vm_region solar_os_vm_region_t;
+typedef void (*solar_os_vm_lost_fn)(solar_os_vm_region_t *region, void *user);
+struct solar_os_vm_region { void *base; unsigned enters; bool lost; solar_os_vm_lost_fn lost_fn; void *lost_user; };
+static bool regions_available;
+static unsigned regions_live;
+static inline solar_os_vm_region_t *solar_os_vm_region_create(size_t bytes, const char *owner,
+    solar_os_vm_lost_fn lost, void *user)
+{
+    assert(!strcmp(owner, "docs") && lost);
+    if (!regions_available) return NULL;
+    solar_os_vm_region_t *r = calloc(1, sizeof(*r));
+    r->base = malloc(bytes); r->lost_fn = lost; r->lost_user = user; regions_live++;
+    return r;
+}
+static inline void *solar_os_vm_region_base(const solar_os_vm_region_t *r) { return r ? r->base : NULL; }
+static inline bool solar_os_vm_region_enter(solar_os_vm_region_t *r, uint32_t wait)
+{ (void)wait; if (!r) return true; if (r->lost) return false; r->enters++; return true; }
+static inline void solar_os_vm_region_leave(solar_os_vm_region_t *r) { if (r) { assert(r->enters); r->enters--; } }
+static inline void solar_os_vm_region_destroy(solar_os_vm_region_t *r)
+{ if (r) { assert(!r->enters); free(r->base); free(r); regions_live--; } }
+/* The swap device goes away while the region is swapped out. */
+static inline void region_lose(solar_os_vm_region_t *r) { assert(!r->enters); r->lost = true; r->lost_fn(r, r->lost_user); }
+'''
+
 
 class DocsMetadataMemoryTest(unittest.TestCase):
     def test_catalog_validation_reads_each_id_once_and_rejects_duplicates(self):
@@ -100,23 +128,26 @@ int main(void) {
                            input=code, text=True, check=True)
             subprocess.run([str(binary)], check=True)
 
-    def test_snapshot_keeps_retired_indexes_alive_until_the_last_reader_leaves(self):
+    def test_replaced_indexes_live_only_while_a_snapshot_holds_them(self):
         source = (ROOT / 'src/services/solar_os_docs.c').read_text()
-        index_type = re.search(r'typedef struct \{[^{}]+?solar_os_manual_page_t pages\[\];\n\} docs_manual_index_t;', source).group()
-        functions = production_functions(source, ('docs_manual_index_free', 'docs_manual_index_replace',
+        index_type = re.search(r'typedef struct \{[^{}]+?solar_os_manual_page_t \*pages;\n\} docs_manual_index_t;', source).group()
+        functions = production_functions(source, ('docs_manual_index_free', 'docs_manual_index_lost',
+            'docs_manual_index_replace', 'docs_manual_index_unpin',
             'solar_os_docs_manual_snapshot_acquire', 'solar_os_docs_manual_snapshot_release',
             'docs_store_result_locked', 'docs_set_result', 'docs_reject_loaded_page'))
         code = r'''
 #include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "solar_os_docs.h"
-''' + index_type + r'''
+''' + FAKE_REGION + index_type + r'''
 static portMUX_TYPE docs_lock = portMUX_INITIALIZER_UNLOCKED;
 static solar_os_docs_status_t docs_status;
 static uint64_t docs_generation;
-static docs_manual_index_t *docs_manual_index, *docs_manual_retired_index;
+static docs_manual_index_t *docs_manual_index;
 static unsigned live;
 static void solar_os_memory_free(void *pointer) { if (pointer) live--; free(pointer); }
 static size_t strlcpy(char *out, const char *source, size_t size)
@@ -140,8 +171,18 @@ static docs_manual_index_t *make_index(const char *id)
     index->packed = true;
     char *text = (char *)index + bytes;
     strcpy(text, id);
+    index->pages = (solar_os_manual_page_t *)(index + 1);
     index->pages[0].id = text;
     live++;
+    return index;
+}
+
+static docs_manual_index_t *make_swappable_index(void)
+{
+    regions_available = true;
+    docs_manual_index_t *index = make_index("S");
+    index->region = solar_os_vm_region_create(64, "docs", docs_manual_index_lost, NULL);
+    regions_available = false;
     return index;
 }
 
@@ -152,14 +193,16 @@ int main(void)
     solar_os_manual_catalog_t first, second;
     assert(solar_os_docs_manual_snapshot_acquire(&first) && first.count == 1);
     assert(solar_os_docs_manual_snapshot_acquire(&second) && first.pin == second.pin);
+    /* A stays for its readers; B and C have none and go when replaced. */
     docs_manual_index_replace(make_index("B"));
+    assert(live == 2);
     docs_manual_index_replace(make_index("C"));
     docs_manual_index_replace(make_index("D"));
-    assert(live == 3 && !strcmp(first.pages[0].id, "A"));
+    assert(live == 2 && !strcmp(first.pages[0].id, "A"));
     solar_os_docs_manual_snapshot_release(&first);
-    assert(live == 3 && !first.pin && !strcmp(second.pages[0].id, "A"));
+    assert(live == 2 && !first.pin && !strcmp(second.pages[0].id, "A"));
     solar_os_docs_manual_snapshot_release(&second);
-    assert(live == 2 && !second.pin);
+    assert(live == 1 && !second.pin);
 
     docs_status.available = false;
     assert(!solar_os_docs_manual_snapshot_acquire(&first) && !first.pages);
@@ -177,6 +220,32 @@ int main(void)
     assert(docs_status.available && !docs_status.updating && docs_generation != old);
     docs_reject_loaded_page(docs_generation);
     assert(!docs_status.available && !docs_status.updating && docs_status.last_error[0]);
+
+    /* A swappable index is entered for exactly as long as a snapshot holds it. */
+    docs_status.available = true;
+    docs_status.last_error[0] = 0;
+    docs_manual_index_t *swappable = make_swappable_index();
+    docs_manual_index_replace(swappable);
+    assert(!swappable->region->enters);
+    assert(solar_os_docs_manual_snapshot_acquire(&first) && swappable->region->enters == 1);
+    assert(solar_os_docs_manual_snapshot_acquire(&second) && swappable->region->enters == 2);
+    solar_os_docs_manual_snapshot_release(&first);
+    assert(swappable->region->enters == 1);
+    /* Replaced while read: it, and its region, last until the reader is done. */
+    docs_manual_index_replace(make_index("E"));
+    assert(regions_live == 1 && !strcmp(second.pages[0].id, "S"));
+    solar_os_docs_manual_snapshot_release(&second);
+    assert(regions_live == 0 && live == 1);
+
+    /* Lost with its swap device: no new readers, and nothing is touched. */
+    swappable = make_swappable_index();
+    docs_manual_index_replace(swappable);
+    region_lose(swappable->region);
+    assert(!docs_status.available && strstr(docs_status.last_error, "swap"));
+    docs_status.available = true;  /* Even if something marks it available, entering fails. */
+    assert(!solar_os_docs_manual_snapshot_acquire(&first) && !first.pin && !swappable->readers);
+    docs_manual_index_replace(NULL);
+    assert(regions_live == 0 && live == 0);
 
 }
 '''
@@ -201,16 +270,26 @@ typedef struct {
     const char *id, *title, *section, *section_title, *summary, *aliases;
     const char *keywords, *body, *contract, *markdown;
 } solar_os_manual_page_t;
-typedef struct { size_t count, blob_used; char *blob; bool packed; solar_os_manual_page_t pages[]; } docs_manual_index_t;
+#include <stdint.h>
+''' + FAKE_REGION + r'''
+typedef struct { size_t count, blob_used; char *blob; bool packed; solar_os_vm_region_t *region;
+    solar_os_manual_page_t *pages; } docs_manual_index_t;
+#define SOLAR_OS_MEMORY_EXTERNAL_PREFERRED 4
 #define SOLAR_OS_MEMORY_EXTERNAL_RESIDENT 6
 static bool fail;
 static size_t allocated;
 static void *solar_os_memory_alloc(size_t n, unsigned cls, const char *tag)
-{ assert(cls == 6 && !strcmp(tag, "docs.metadata")); allocated = n; return fail ? NULL : malloc(n); }
+{
+    assert((cls == 6 && !strcmp(tag, "docs.metadata")) || (cls == 4 && !strcmp(tag, "docs.index")));
+    allocated = n; return fail ? NULL : malloc(n);
+}
 static void solar_os_memory_free(void *p) { free(p); }
+static void docs_manual_index_lost(solar_os_vm_region_t *region, void *user) { (void)region; (void)user; }
 ''' + function + r'''
-int main(void) {
+static docs_manual_index_t *make(void)
+{
     docs_manual_index_t *index = calloc(1, sizeof(*index) + 2 * sizeof(index->pages[0]));
+    index->pages = (solar_os_manual_page_t *)(index + 1);
     index->count = 2; index->blob = malloc(512 * 1024); index->blob_used = 32;
     memcpy(index->blob, "abc\0def\0ghi\0jkl\0mno\0pqr\0stu\0vwx\0", 32);
     const char *body = "embedded body", *markdown = "embedded markdown";
@@ -221,19 +300,48 @@ int main(void) {
             body, index->blob+28, markdown };
     }
     index->pages[1].keywords = NULL;
+    return index;
+}
+static void check(const docs_manual_index_t *index)
+{
+    for (unsigned i = 0; i < 2; i++) {
+        const solar_os_manual_page_t *p = &index->pages[i];
+        assert(!strcmp(p->id,"abc") && !strcmp(p->title,"def"));
+        assert(!strcmp(p->section,"ghi") && !strcmp(p->section_title,"jkl"));
+        assert(!strcmp(p->summary,"mno") && !strcmp(p->aliases,"pqr"));
+        assert(!strcmp(p->contract,"vwx") && p->markdown && p->body);
+        assert(p->keywords == (i ? NULL : index->blob + 24));
+    }
+}
+int main(void) {
+    docs_manual_index_t *index = make();
+    const char *body = index->pages[0].body;
     char *original = index->blob; fail = true;
     docs_manual_index_pack(&index);
     assert(index->blob == original && index->pages[0].id == original);
     fail = false; docs_manual_index_pack(&index);
     assert(index->blob != original && allocated == sizeof(*index) + 2 * sizeof(index->pages[0]) + 32 && index->packed);
-    for (unsigned i = 0; i < 2; i++) {
-        solar_os_manual_page_t *p = &index->pages[i];
-        assert(!strcmp(p->id,"abc") && !strcmp(p->title,"def"));
-        assert(!strcmp(p->section,"ghi") && !strcmp(p->section_title,"jkl"));
-        assert(!strcmp(p->summary,"mno") && !strcmp(p->aliases,"pqr"));
-        assert(!strcmp(p->contract,"vwx") && p->body == body && p->markdown == markdown);
-        assert(p->keywords == (i ? NULL : index->blob + 24));
-    }
+    assert(!index->region && index->pages[0].body == body);
+    check(index);
+    docs_manual_index_free(index);
+
+    /* With swap regions, the pages and strings move into a region and only
+     * the header stays in ordinary memory. */
+    regions_available = true;
+    index = make();
+    docs_manual_index_pack(&index);
+    assert(index->region && regions_live == 1 && !index->region->enters && allocated == sizeof(*index));
+    assert((void *)index->pages == index->region->base && index->blob == (char *)index->region->base + 2 * sizeof(index->pages[0]));
+    check(index);
+    docs_manual_index_free(index);
+    assert(regions_live == 0);
+
+    /* No room for the header: the region goes and the resident copy is used. */
+    index = make();
+    fail = true;
+    docs_manual_index_pack(&index);
+    assert(regions_live == 0 && !index->packed && !index->region);
+    fail = false;
     docs_manual_index_free(index);
 }
 '''

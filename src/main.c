@@ -1686,6 +1686,23 @@ static void poll_key_button(void)
     }
 }
 
+/* A driver's power button (the PicoCalc mainboard key) acts as a KEY short
+ * press: it resumes a suspended screen, or runs the short-press action. */
+static void poll_power_key_request(void)
+{
+    if (!solar_os_power_key_take_request()) {
+        return;
+    }
+    solar_os_power_note_activity(millis_u32());
+    solar_os_power_status_t status;
+    solar_os_power_get_status(&status);
+    if (status.suspend_active) {
+        exit_suspend("power key wake");
+        return;
+    }
+    handle_key_short_press();
+}
+
 static void dispatch_char_to_input_focus(char ch)
 {
     const solar_os_app_t *input_app = solar_os_sessions_input_app();
@@ -2700,6 +2717,7 @@ void app_main(void)
         }
 #endif
         poll_key_button();
+        poll_power_key_request();
         poll_local_input_sources();
         solar_os_input_poll();
         dispatch_input_sources();

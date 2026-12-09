@@ -825,6 +825,21 @@ label = "SPI PSRAM RAM disk"
 category = "Expansion hardware"
 members = ["expansion_psram_disk"]
 
+[groups.virtual_memory]
+label = "Virtual memory (swap regions)"
+category = "System"
+members = ["service_memory_vm"]
+
+[groups.vm_swap_psram]
+label = "Swap on a secondary SPI PSRAM chip"
+category = "System"
+members = ["expansion_psram_swap"]
+
+[groups.vm_swap_sd]
+label = "Swap on the SD card"
+category = "System"
+members = ["service_vm_swap_sd"]
+
 [groups.neopixel]
 label = "NeoPixel output"
 category = "Expansion hardware"
@@ -2601,7 +2616,7 @@ capabilities = ["i2c"]
 label = "board.picocalc-core"
 targets = ["esp32s3"]
 expansion_drivers = ["solar_os_picocalc_core_expansion_driver"]
-depends = ["service_battery", "service_expansion", "service_i2c"]
+depends = ["service_battery", "service_expansion", "service_i2c", "service_input_keymap"]
 sources = [
   "services/solar_os_picocalc_codec.c",
   "services/solar_os_picocalc_core.c",
@@ -2954,6 +2969,30 @@ sources = [
 ]
 requires = ["esp_driver_gpio", "esp_driver_sdmmc", "fatfs", "heap", "sdmmc"]
 capabilities = ["expansion_gpio"]
+
+[packages.service_memory_vm]
+label = "service.memory-vm"
+targets = ["esp32s3"]
+sources = [
+  "services/solar_os_memory_vm.c",
+  "services/solar_os_memory_vm_esp32s3.c",
+  "services/solar_os_memory_vm_mmu.c",
+  "services/solar_os_memory_vm_setting.c",
+]
+requires = ["esp_mm", "hal", "esp_timer", "nvs_flash"]
+
+[packages.service_vm_swap_sd]
+label = "service.vm-swap-sd"
+targets = ["esp32s3"]
+depends = ["service_memory_vm"]
+sources = ["services/solar_os_vm_swap_sd.c"]
+requires = ["fatfs", "sdmmc"]
+
+[packages.expansion_psram_swap]
+label = "expansion.psram-swap"
+targets = ["esp32s3"]
+depends = ["service_memory_vm", "expansion_psram_disk"]
+sources = ["services/solar_os_psram_swap.c"]
 
 [packages.expansion_psram_disk]
 label = "expansion.psram-disk"

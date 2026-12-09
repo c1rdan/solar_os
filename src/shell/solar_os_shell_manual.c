@@ -85,26 +85,28 @@ static bool man_join_args(int argc,
 
 static void man_list(solar_os_shell_io_t *io)
 {
-    for (size_t i = 0U; i < solar_os_manual_count(); i++) {
-        const solar_os_manual_page_t *page = solar_os_manual_get(i);
-        if (page != NULL) {
-            solar_os_shell_io_table_printf(io,
-                                     "%-18s %-8s %s\n",
-                                     page->id,
-                                     page->section,
-                                     page->summary);
-        }
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
+    for (size_t i = 0U; i < catalog.count; i++) {
+        const solar_os_manual_page_t *page = &catalog.pages[i];
+        solar_os_shell_io_table_printf(io,
+                                 "%-18s %-8s %s\n",
+                                 page->id,
+                                 page->section,
+                                 page->summary);
     }
+    solar_os_manual_catalog_release(&catalog);
 }
 
 static size_t man_search(solar_os_shell_io_t *io, const char *query)
 {
     const solar_os_manual_page_t *matches[MAN_SEARCH_MAX] = {0};
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
     const size_t count =
-        solar_os_manual_search(query, matches, MAN_SEARCH_MAX);
+        solar_os_manual_catalog_search(&catalog, query, matches, MAN_SEARCH_MAX);
     if (count == 0U) {
         solar_os_shell_io_table_printf(io, "man: no entries for %s\n", query);
-        return 0U;
     }
     for (size_t i = 0U; i < count; i++) {
         solar_os_shell_io_table_printf(io,
@@ -112,6 +114,7 @@ static size_t man_search(solar_os_shell_io_t *io, const char *query)
                                  matches[i]->id,
                                  matches[i]->summary);
     }
+    solar_os_manual_catalog_release(&catalog);
     return count;
 }
 
@@ -204,13 +207,15 @@ void solar_os_shell_cmd_man(solar_os_context_t *ctx, int argc, char **argv)
 #if SOLAR_OS_PACKAGE_SERVICE_DOCS
     docs_warn_if_outdated(io);
 #endif
-    const solar_os_manual_page_t *page = solar_os_manual_find(argv[1]);
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
+    const solar_os_manual_page_t *page = solar_os_manual_catalog_find(&catalog, argv[1]);
+    if (page != NULL && !man_launch_pager(ctx, io, page)) {
+        man_print_page(io, page);
+    }
+    solar_os_manual_catalog_release(&catalog);
     if (page == NULL) {
         (void)man_search(io, argv[1]);
-        return;
-    }
-    if (!man_launch_pager(ctx, io, page)) {
-        man_print_page(io, page);
     }
 }
 
@@ -517,7 +522,7 @@ void solar_os_shell_cmd_help(solar_os_context_t *ctx, int argc, char **argv)
 #endif
 #if SOLAR_OS_PACKAGE_APP_DOCS
     if (argc == 1 ||
-        (argc == 2 && solar_os_manual_find(argv[1]) != NULL)) {
+        (argc == 2 && solar_os_manual_exists(argv[1]))) {
 #if SOLAR_OS_PACKAGE_SERVICE_DOCS
         docs_warn_if_outdated(io);
 #endif
@@ -531,7 +536,7 @@ void solar_os_shell_cmd_help(solar_os_context_t *ctx, int argc, char **argv)
         solar_os_shell_io_writeln(io, "List topics:  man --list");
         return;
     }
-    if (argc == 2 && solar_os_manual_find(argv[1]) != NULL) {
+    if (argc == 2 && solar_os_manual_exists(argv[1])) {
         solar_os_shell_cmd_man(ctx, argc, argv);
         return;
     }

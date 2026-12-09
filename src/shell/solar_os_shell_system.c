@@ -22,10 +22,18 @@
 #include "solar_os_battery.h"
 #include "solar_os_ble_keyboard.h"
 #include "solar_os_board_caps.h"
+#include "esp_timer.h"
 #include "solar_os_config.h"
 #include "solar_os_engines.h"
 #include "solar_os_i2c.h"
 #include "solar_os_memory.h"
+#include "solar_os_memory_vm.h"
+#if SOLAR_OS_PACKAGE_SERVICE_MEMORY_VM
+#include "solar_os_memory_vm_mmu.h"
+#endif
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+#include "solar_os_vm_swap_sd.h"
+#endif
 #include "solar_os_input.h"
 #include "solar_os_shutdown.h"
 #if SOLAR_OS_PACKAGE_SERVICE_NATIVE_MODULES
@@ -2017,10 +2025,231 @@ void solar_os_shell_cmd_engine(solar_os_context_t *ctx, int argc, char **argv)
 }
 #endif
 
+#if SOLAR_OS_PACKAGE_SERVICE_MEMORY_VM
+static void mem_vmtest_print(void *user, const char *line)
+{
+    solar_os_shell_io_writeln((solar_os_shell_io_t *)user, line);
+}
+
+#define MEM_SWAP_USAGE "mem swap [out|test [count]|use auto|psram|sd [MB]|off]"
+
+static const char *mem_swap_state_name(solar_os_vm_state_t state)
+{
+    switch (state) {
+    case SOLAR_OS_VM_RESIDENT: return "resident";
+    case SOLAR_OS_VM_SWAPPING_OUT: return "out...";
+    case SOLAR_OS_VM_UNMAPPING: return "unmap...";
+    case SOLAR_OS_VM_SWAPPED: return "swapped";
+    case SOLAR_OS_VM_SWAPPING_IN: return "in...";
+    case SOLAR_OS_VM_LOST: return "lost";
+    }
+    return "?";
+}
+
+static void mem_swap_status(solar_os_shell_io_t *term)
+{
+    solar_os_vm_status_t status;
+    solar_os_vm_get_status(&status);
+    if (!status.available) {
+        solar_os_shell_io_writeln(term, "Swap regions: unavailable (no virtual window)");
+        return;
+    }
+    uint32_t sd_mb = 0;
+    const solar_os_vm_swap_choice_t choice = solar_os_vm_swap_choice(&sd_mb);
+    if (status.device[0]) {
+        solar_os_shell_io_table_printf(term, "Swap: %s, %u KiB, %u KiB used; setting %s\n", status.device,
+            (unsigned)(status.swap_bytes / 1024U), (unsigned)(status.swap_used / 1024U),
+            solar_os_vm_swap_choice_name(choice));
+    } else {
+        solar_os_shell_io_table_printf(term, "Swap: no device; setting %s\n", solar_os_vm_swap_choice_name(choice));
+    }
+    if (choice == SOLAR_OS_VM_SWAP_SD) solar_os_shell_io_table_printf(term, "SD swap file: %u MiB\n", (unsigned)sd_mb);
+    solar_os_shell_io_table_printf(term, "Window: %u KiB at 0x%08x, %u KiB in regions\n",
+        (unsigned)(status.window_bytes / 1024U), (unsigned)status.window_base,
+        (unsigned)(status.window_used / 1024U));
+    solar_os_shell_io_table_printf(term,
+        "Regions: %u, resident %u KiB, swapped %u KiB; swap-outs %u, swap-ins %u, failures %u\n",
+        (unsigned)status.regions, (unsigned)(status.resident_bytes / 1024U),
+        (unsigned)(status.swapped_bytes / 1024U), (unsigned)status.swap_outs, (unsigned)status.swap_ins,
+        (unsigned)status.failures);
+    solar_os_vm_region_info_t info;
+    const bool narrow = report_is_narrow(term, 62U);
+    for (size_t i = 0; solar_os_vm_region_info(i, &info); i++) {
+        if (narrow) {
+            if (i == 0) solar_os_shell_io_table_writeln(term, " KIB STATE    OUT/IN OWNER");
+            solar_os_shell_io_table_printf(term, "%4u %-8s %u/%u %s\n", (unsigned)(info.bytes / 1024U),
+                mem_swap_state_name(info.state), (unsigned)info.swap_outs, (unsigned)info.swap_ins, info.owner);
+            continue;
+        }
+        if (i == 0) solar_os_shell_io_table_writeln(term, "OWNER            KIB STATE    ENTERS  OUTS   INS OUT_MS IN_MS");
+        solar_os_shell_io_table_printf(term, "%-15s %4u %-8s %6u %5u %5u %6u %5u\n", info.owner,
+            (unsigned)(info.bytes / 1024U), mem_swap_state_name(info.state), info.enters,
+            (unsigned)info.swap_outs, (unsigned)info.swap_ins, (unsigned)(info.last_swap_out_us / 1000U),
+            (unsigned)(info.last_swap_in_us / 1000U));
+    }
+}
+
+/* Swap a scratch region out and back count times, checking every word. */
+static void mem_swap_test(solar_os_shell_io_t *term, unsigned count)
+{
+    const size_t bytes = 2U * SOLAR_OS_VM_PAGE_SIZE;
+    solar_os_vm_region_t *region = solar_os_vm_region_create(bytes, "mem.swaptest", NULL, NULL);
+    if (!region || !solar_os_vm_region_enter(region, 0)) {
+        solar_os_shell_io_writeln(term, "swap test: no region (window or PSRAM full)");
+        solar_os_vm_region_destroy(region);
+        return;
+    }
+    uint32_t *words = solar_os_vm_region_base(region);
+    for (size_t i = 0; i < bytes / 4U; i++) words[i] = (uint32_t)i * 2654435761U ^ 0x5a5a5a5aU;
+    solar_os_vm_region_leave(region);
+    unsigned passed = 0;
+    int64_t out_us = 0;
+    int64_t in_us = 0;
+    for (unsigned round = 0; round < count; round++) {
+        int64_t start = esp_timer_get_time();
+        if (solar_os_vm_region_swap_out(region) != bytes) {
+            solar_os_shell_io_printf(term, "swap test: round %u: swap-out failed (device attached?)\n", round);
+            break;
+        }
+        out_us += esp_timer_get_time() - start;
+        start = esp_timer_get_time();
+        if (!solar_os_vm_region_enter(region, 5000U)) {
+            solar_os_shell_io_printf(term, "swap test: round %u: swap-in failed\n", round);
+            break;
+        }
+        in_us += esp_timer_get_time() - start;
+        size_t bad = bytes / 4U;
+        for (size_t i = 0; i < bytes / 4U && bad == bytes / 4U; i++) {
+            if (words[i] != ((uint32_t)i * 2654435761U ^ 0x5a5a5a5aU)) bad = i;
+        }
+        solar_os_vm_region_leave(region);
+        if (bad != bytes / 4U) {
+            solar_os_shell_io_printf(term, "swap test: round %u: data wrong at byte %u\n", round, (unsigned)(bad * 4U));
+            break;
+        }
+        passed++;
+    }
+    solar_os_vm_region_destroy(region);
+    if (passed) {
+        solar_os_shell_io_printf(term, "swap test: %u/%u rounds passed; 128 KiB out %u ms, in %u ms\n", passed,
+            count, (unsigned)(out_us / passed / 1000), (unsigned)(in_us / passed / 1000));
+    }
+    solar_os_shell_io_writeln(term, passed == count ? "swap test: PASS" : "swap test: FAIL");
+}
+
+static void mem_swap_device(char *device, size_t size)
+{
+    solar_os_vm_status_t status;
+    solar_os_vm_get_status(&status);
+    strlcpy(device, status.device, size);
+}
+
+static void mem_swap_use(solar_os_shell_io_t *term, int argc, char **argv)
+{
+    static const char *const names[] = {"auto", "psram", "sd", "off"};
+    solar_os_vm_swap_choice_t choice = SOLAR_OS_VM_SWAP_AUTO;
+    bool found = false;
+    for (unsigned i = 0; i < 4U && !found; i++) {
+        if (strcmp(argv[2], names[i]) == 0) {
+            choice = (solar_os_vm_swap_choice_t)i;
+            found = true;
+        }
+    }
+    uint32_t sd_mb = 0;
+    if (argc == 4 && choice == SOLAR_OS_VM_SWAP_SD) {
+        char *end = NULL;
+        const unsigned long value = strtoul(argv[3], &end, 10);
+        if (!end || *end || !value || value > SOLAR_OS_VM_SWAP_SD_MB_MAX) {
+            solar_os_shell_io_printf(term, "mem swap: SD swap size must be 1-%u MB\n", SOLAR_OS_VM_SWAP_SD_MB_MAX);
+            return;
+        }
+        sd_mb = (uint32_t)value;
+    }
+    if (!found || argc > (choice == SOLAR_OS_VM_SWAP_SD ? 4 : 3)) {
+        solar_os_shell_io_writeln(term, "Usage: " MEM_SWAP_USAGE);
+        return;
+    }
+#if !SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+    if (choice == SOLAR_OS_VM_SWAP_SD) {
+        solar_os_shell_io_writeln(term, "mem swap: SD swap is not in this build");
+        return;
+    }
+#endif
+    const esp_err_t err = solar_os_vm_swap_set_choice(choice, sd_mb);
+    if (err != ESP_OK) {
+        solar_os_shell_io_printf(term, "mem swap: cannot save the setting: %s\n", esp_err_to_name(err));
+        return;
+    }
+    /* Apply now where that is safe; otherwise at the next boot. The PSRAM
+     * chip is offered to swap only when its driver attaches, at boot. */
+    char device[sizeof(((solar_os_vm_status_t *)0)->device)];
+    mem_swap_device(device, sizeof(device));
+    const bool on_sd = strcmp(device, "sd") == 0;
+    const bool resize_sd = on_sd && choice == SOLAR_OS_VM_SWAP_SD && sd_mb;
+    if (device[0] && (choice == SOLAR_OS_VM_SWAP_OFF || resize_sd ||
+                      on_sd != (choice == SOLAR_OS_VM_SWAP_SD))) {
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+        if (on_sd) (void)solar_os_vm_swap_sd_stop();
+        else
+#endif
+        (void)solar_os_vm_swap_detach(false);
+        mem_swap_device(device, sizeof(device));
+    }
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+    if (choice == SOLAR_OS_VM_SWAP_SD && !device[0]) {
+        (void)solar_os_vm_swap_sd_start();
+        mem_swap_device(device, sizeof(device));
+    }
+#endif
+    bool applied = false;
+    switch (choice) {
+    case SOLAR_OS_VM_SWAP_OFF: applied = !device[0]; break;
+    case SOLAR_OS_VM_SWAP_SD: applied = strcmp(device, "sd") == 0; break;
+    case SOLAR_OS_VM_SWAP_PSRAM:
+    case SOLAR_OS_VM_SWAP_AUTO: applied = strcmp(device, "psram") == 0; break;
+    }
+    solar_os_shell_io_printf(term, "Swap setting: %s%s\n", names[choice],
+        applied ? "" : " (takes effect after a reboot)");
+}
+
+static void mem_swap(solar_os_shell_io_t *term, int argc, char **argv)
+{
+    if (argc == 2) {
+        mem_swap_status(term);
+    } else if (strcmp(argv[2], "out") == 0 && argc == 3) {
+        solar_os_shell_io_printf(term, "Swapped out %u KiB\n",
+            (unsigned)(solar_os_vm_swap_out_idle(SIZE_MAX) / 1024U));
+    } else if (strcmp(argv[2], "test") == 0 && argc <= 4) {
+        mem_swap_test(term, argc == 4 ? (unsigned)strtoul(argv[3], NULL, 10) : 20U);
+    } else if (strcmp(argv[2], "use") == 0 && argc >= 4) {
+        mem_swap_use(term, argc - 1, argv + 1);
+    } else {
+        solar_os_shell_io_writeln(term, "Usage: " MEM_SWAP_USAGE);
+    }
+}
+#endif
+
 void solar_os_shell_cmd_mem(solar_os_context_t *ctx, int argc, char **argv)
 {
     solar_os_shell_io_t *term = terminal(ctx);
     solar_os_memory_status_t status;
+
+#if SOLAR_OS_PACKAGE_SERVICE_MEMORY_VM
+    if (argc >= 2 && strcmp(argv[1], "vmtest") == 0) {
+        const unsigned iterations = argc >= 3 ? (unsigned)strtoul(argv[2], NULL, 10) : 100U;
+        const bool passed = solar_os_vm_mmu_selftest(iterations, mem_vmtest_print, term);
+        solar_os_shell_io_writeln(term, passed ? "vmtest: PASS" : "vmtest: FAIL");
+        return;
+    }
+#endif
+    if (argc >= 2 && strcmp(argv[1], "swap") == 0) {
+#if SOLAR_OS_PACKAGE_SERVICE_MEMORY_VM
+        mem_swap(term, argc, argv);
+#else
+        solar_os_shell_io_writeln(term, "Virtual memory is not in this build");
+#endif
+        return;
+    }
 
     if (argc == 2 && strcmp(argv[1], "owners") == 0) {
         const size_t capacity = 513U;
@@ -2064,15 +2293,15 @@ void solar_os_shell_cmd_mem(solar_os_context_t *ctx, int argc, char **argv)
     }
     if (argc > 2 || (argc == 2 && strcmp(argv[1], "policy") != 0)) {
         if (argc > 2) {
-            solar_os_shell_diag_unexpected(term, "mem", argv[2], "mem [policy|reclaim|compact|owners]");
+            solar_os_shell_diag_unexpected(term, "mem", argv[2], "mem [policy|reclaim|compact|owners|swap]");
         } else {
-            static const char * const values[] = {"policy", "reclaim", "compact", "owners"};
+            static const char * const values[] = {"policy", "reclaim", "compact", "owners", "swap"};
             solar_os_shell_diag_unknown(term,
                                         "mem",
                                         "argument",
                                         argv[1],
-                                        solar_os_shell_suggest(argv[1], values, 4),
-                                        "mem [policy|reclaim|compact|owners]");
+                                        solar_os_shell_suggest(argv[1], values, 5),
+                                        "mem [policy|reclaim|compact|owners|swap]");
         }
         return;
     }

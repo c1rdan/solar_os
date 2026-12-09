@@ -166,12 +166,161 @@ name = "storage0"
 bindings = { clk = 1, cmd = 2, d0 = 42, cd = 6 }
 
 # The 8 MB ESP-PSRAM64H on the mainboard is not memory mapped. It runs in quad
-# mode on SPI3 and is formatted as a RAM disk at /psram on every boot. 32 MHz
-# leaves margin: the whole chip verified error-free at 40 MHz, the limit.
+# mode on SPI3. With the vm_swap_psram flavor group (the picocalc flavor) it is
+# swap for swap regions; otherwise it is formatted as a RAM disk at /psram on
+# every boot. 32 MHz leaves margin: the whole chip verified error-free at
+# 40 MHz, the limit.
 [[devices]]
 driver = "psram-disk"
 name = "psram0"
 bindings = { sclk = 5, cs = 4, io0 = 13, io1 = 14, io2 = 15, io3 = 16, host = 3, speed = 32 }
+
+# The two side headers listed in the PicoCalc assembly guide: "Core GPIOs"
+# (J703) carries Pico GP2-GP5, GP21 and GP28; on this module GP2-GP5 and GP21
+# are the mainboard PSRAM (fixed), so GP28 (GPIO9) is the only free pin.
+# "Mainboard GPIOs" (J702) carries Pico UART0 (GP0/GP1) and the keyboard
+# controller's own UART1 and USB, which the ESP32-S3 cannot reach.
+[connector]
+title = "Core GPIOs (J703) and Mainboard GPIOs (J702) headers"
+view = "CORE and MAIN side by side, pin 1 (3V3) to pin 8 (GND); schematic pin order"
+rows = 8
+columns = 2
+
+[[connectors]]
+connector = "CORE"
+position = 1
+row = 0
+column = 0
+kind = "power"
+label = "3V3"
+
+[[connectors]]
+connector = "CORE"
+position = 2
+row = 1
+column = 0
+gpio = 13
+kind = "gpio"
+label = "GP2/SIO0"
+
+[[connectors]]
+connector = "CORE"
+position = 3
+row = 2
+column = 0
+gpio = 14
+kind = "gpio"
+label = "GP3/SIO1"
+
+[[connectors]]
+connector = "CORE"
+position = 4
+row = 3
+column = 0
+gpio = 15
+kind = "gpio"
+label = "GP4/SIO2"
+
+[[connectors]]
+connector = "CORE"
+position = 5
+row = 4
+column = 0
+gpio = 16
+kind = "gpio"
+label = "GP5/SIO3"
+
+[[connectors]]
+connector = "CORE"
+position = 6
+row = 5
+column = 0
+gpio = 5
+kind = "gpio"
+label = "GP21/SCLK"
+
+[[connectors]]
+connector = "CORE"
+position = 7
+row = 6
+column = 0
+gpio = 9
+kind = "gpio"
+label = "GP28/ADC"
+
+[[connectors]]
+connector = "CORE"
+position = 8
+row = 7
+column = 0
+kind = "ground"
+label = "GND"
+
+[[connectors]]
+connector = "MAIN"
+position = 1
+row = 0
+column = 1
+kind = "power"
+label = "3V3"
+
+[[connectors]]
+connector = "MAIN"
+position = 2
+row = 1
+column = 1
+gpio = 12
+kind = "gpio"
+label = "UART0 RX"
+
+[[connectors]]
+connector = "MAIN"
+position = 3
+row = 2
+column = 1
+gpio = 11
+kind = "gpio"
+label = "UART0 TX"
+
+[[connectors]]
+connector = "MAIN"
+position = 4
+row = 3
+column = 1
+kind = "control"
+label = "KBD RX"
+
+[[connectors]]
+connector = "MAIN"
+position = 5
+row = 4
+column = 1
+kind = "control"
+label = "KBD TX"
+
+[[connectors]]
+connector = "MAIN"
+position = 6
+row = 5
+column = 1
+kind = "control"
+label = "KBD USB+"
+
+[[connectors]]
+connector = "MAIN"
+position = 7
+row = 6
+column = 1
+kind = "control"
+label = "KBD USB-"
+
+[[connectors]]
+connector = "MAIN"
+position = 8
+row = 7
+column = 1
+kind = "ground"
+label = "GND"
 
 [[pins]]
 gpio = 0

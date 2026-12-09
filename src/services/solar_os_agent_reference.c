@@ -140,13 +140,17 @@ esp_err_t solar_os_agent_reference_search(const char *query,
                                          AGENT_REFERENCE_MATCH_MAX);
     const solar_os_manual_page_t *pages[AGENT_REFERENCE_MATCH_MAX] = {0};
     size_t page_count = 0U;
+    /* The matched pages are borrowed from this snapshot until the end. */
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
     if (reference_count == 0U) {
-        page_count = solar_os_manual_search(query,
-                                            pages,
-                                            AGENT_REFERENCE_MATCH_MAX);
+        page_count = solar_os_manual_catalog_search(&catalog,
+                                                    query,
+                                                    pages,
+                                                    AGENT_REFERENCE_MATCH_MAX);
         if (page_count == 0U) {
             const solar_os_manual_page_t *overview =
-                solar_os_manual_find("overview");
+                solar_os_manual_catalog_find(&catalog, "overview");
             if (overview != NULL) {
                 pages[0] = overview;
                 page_count = 1U;
@@ -240,5 +244,6 @@ esp_err_t solar_os_agent_reference_search(const char *query,
     if (err == ESP_OK) {
         err = agent_reference_append(&output, "]}");
     }
+    solar_os_manual_catalog_release(&catalog);
     return err;
 }

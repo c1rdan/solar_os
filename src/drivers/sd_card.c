@@ -1,5 +1,8 @@
 #include "sd_card.h"
 #include "solar_os_config.h"
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+#include "solar_os_vm_swap_sd.h"
+#endif
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -988,6 +991,12 @@ static esp_err_t unmount_one(sd_card_mount_t *mount)
     if (mount == NULL || !mount->active) {
         return ESP_ERR_INVALID_ARG;
     }
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+    if (strcmp(mount->mount_point, SD_CARD_MOUNT_POINT) == 0) {
+        const esp_err_t swap_err = solar_os_vm_swap_sd_unmounting();
+        if (swap_err != ESP_OK) return swap_err;
+    }
+#endif
 
     char drv[3] = {(char)('0' + mount->logical_volume), ':', 0};
     FRESULT res = f_mount(NULL, drv, 0);
@@ -1127,6 +1136,9 @@ esp_err_t sd_card_mount_volume(const char *name, const char *mount_point)
     update_block_mount_state();
     snprintf(status_text, sizeof(status_text), "mounted %s at %s", block->name, mount_point);
     ESP_LOGI(TAG, "mounted %s at %s", block->name, mount_point);
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+    if (strcmp(mount_point, SD_CARD_MOUNT_POINT) == 0) solar_os_vm_swap_sd_mounted(logical_volume, card);
+#endif
     return ESP_OK;
 }
 

@@ -5,6 +5,7 @@
 #include "solar_os_usb.h"
 #endif
 
+#include <stdatomic.h>
 #include <string.h>
 
 #include "esp_bt.h"
@@ -92,6 +93,8 @@ esp_err_t solar_os_power_off(void)
     portEXIT_CRITICAL(&off_lock);
     return result;
 }
+
+static atomic_bool power_key_requested;
 
 static solar_os_power_status_t power_status = {
     .profile = SOLAR_OS_POWER_PROFILE_PERFORMANCE,
@@ -694,4 +697,14 @@ bool solar_os_power_parse_key_action(const char *name, solar_os_power_key_action
         }
     }
     return false;
+}
+
+void solar_os_power_key_request(void)
+{
+    atomic_store(&power_key_requested, true);
+}
+
+bool solar_os_power_key_take_request(void)
+{
+    return atomic_exchange(&power_key_requested, false);
 }

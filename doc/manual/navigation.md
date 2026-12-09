@@ -4,7 +4,7 @@ title = "Navigation and keys"
 section = "concept"
 summary = "Learn common shortcuts and built-in controls on compact targets"
 aliases = ["shortcuts"]
-keywords = "navigation keys keyboard shortcuts controls combinations escape enter alt ctrl shift pager t-lora-pager t-deck cl-32 odroid wheel trackball"
+keywords = "navigation keys keyboard shortcuts controls combinations escape enter alt ctrl shift break pager t-lora-pager t-deck cl-32 picocalc clockwork odroid wheel trackball"
 packages_any = []
 +++
 # Navigation and keys
@@ -224,6 +224,60 @@ The built-in keyboard resumes `suspend` and wakes `sleep` or `deepsleep`.
 Wake from `deepsleep` starts a fresh boot. Keyboard, USB-power, and charging
 notifications share the wake interrupt, so power changes can also wake sleep.
 
+## Clockwork PicoCalc
+
+| Control | Action |
+| --- | --- |
+| Arrow keys | Corresponding arrow key. |
+| Enter | Enter — select/open. |
+| Esc | Escape — back/cancel where supported. |
+| Shift+Esc (Break) | Close the foreground app. |
+| Ctrl+Alt+Del | Close the foreground app. |
+| Shift+Up / Shift+Down | Page Up / Page Down. |
+| Shift+Tab / Shift+Del | Home / End. |
+| Shift+Left / Shift+Right | Extend the text selection where supported. |
+| Del / Backspace | Delete at / before the cursor. |
+| F1–F5 | F1–F5. |
+| Shift+F1–F5 | F6–F10. |
+| Hold Ctrl | Ctrl modifier; Ctrl+Left / Right moves one word. |
+| Ctrl+`=` / Ctrl+`-` | Zoom in / out (`Ctrl++` / `Ctrl+-`), with or without Shift. |
+| Hold Alt | Alt modifier; hold it alone to show the session overlay. |
+| Hold Shift, or Caps Lock | Shifted and capital characters. |
+| Alt+`,` / Alt+`.` | Change the LCD backlight. |
+| Alt+Space | Cycle the keyboard backlight. |
+| Power key | Short press: suspend by default. Hold: the controller cuts power. |
+| KEY (module BOOT button) | Suspend, for a tap or a hold, by default. |
+
+The keyboard controller applies Shift, Caps Lock and the symbol layer itself
+and sends finished characters. It handles Alt+`,`, Alt+`.` and Alt+Space itself,
+so apps never see them. An LCD brightness change made with them
+is not kept after the screen turns off; use `setterm brightness` to set a
+lasting level.
+
+The controller sends nothing for Shift+Left or Shift+Right. SolarOS reads the
+arrow switches from the controller while Shift is held and sends Shift+Left
+and Shift+Right itself, with Ctrl when it is held (Ctrl+Shift+Left/Right
+selects by word). A controller firmware without that register gives no
+Shift+Left/Right. Insert (Shift+Enter) has no default action, and there is no
+F11 or F12.
+
+The built-in keyboard is `keyboard0` and supports `input keymap`. Its keymap
+entries are the controller's key codes rather than matrix positions, so a
+character and its shifted form ("a" and "A", "1" and "!") are separate
+entries, as are Up and Page Up. Shift is not passed on, so Alt+Shift+letter
+gives the same letter as Alt+letter. Typed characters ignore `setterm keyboard`,
+but Ctrl and Alt combinations follow the selected layout's letters. See
+[Source keymaps](input.keymap.md).
+
+The power key and KEY share the system KEY settings: change a tap with
+`setterm powerkey short <action>`, and the KEY hold with
+`setterm powerkey long <action>`. Holding the power key always cuts power. The
+idle timeout suspends the screen rather than sleeping. The power key, KEY or a
+keypress, including Ctrl or Alt alone, resumes it; a resuming keypress is then
+handled as usual. Shift or Caps Lock alone does not resume it. The power key cannot wake `sleep` or `deepsleep`; use KEY. See
+[Clockwork PicoCalc](boards.picocalc.md) for the keyboard controller, polling
+and power details.
+
 ## ODROID-GO
 
 | Control | Action |
@@ -255,5 +309,7 @@ selects symbols, and held Caps is Shift. Its default profile lacks Left,
 Right, Tab, and Ctrl. T-Deck Plus: trackball supplies arrows and Enter,
 Mic is Tab, Shift+Mic is Ctrl, Alt+C is Escape, and Alt+Q closes the app.
 Pi0cket CL-32: OK is Enter, Cancel is
-Escape, File is Alt, and Menu is Ctrl. ODROID-GO: D-pad supplies arrows,
+Escape, File is Alt, and Menu is Ctrl. PicoCalc: Shift+Esc or Ctrl+Alt+Del
+closes the app, Shift+Up/Down are Page Up/Down, Shift+Tab and Shift+Del are
+Home and End, and the power key suspends. ODROID-GO: D-pad supplies arrows,
 A is Enter, B is Space, SELECT is Escape, and MENU closes the app.

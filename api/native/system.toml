@@ -943,15 +943,10 @@ solar_os_docs_get_status = ["docs.status"]
 solar_os_docs_update = ["docs.update"]
 solar_os_docs_reset = ["docs.reset"]
 solar_os_docs_manual_index_available = ["docs.available"]
-solar_os_docs_manual_count = ["docs.page_count"]
-solar_os_docs_manual_get = ["docs.page_info"]
 solar_os_docs_load_page = ["docs.read_source"]
-solar_os_manual_count = ["manual.page_count"]
-solar_os_manual_get = ["manual.page_info"]
 solar_os_manual_embedded_count = ["manual.page_count"]
 solar_os_manual_embedded_get = ["manual.page_info"]
-solar_os_manual_find = ["manual.find_page"]
-solar_os_manual_search = ["manual.search_pages"]
+solar_os_manual_exists = ["manual.find_page"]
 solar_os_manual_catalog_find = ["manual.find_page"]
 solar_os_manual_catalog_search = ["manual.search_pages"]
 solar_os_manual_load_body = ["manual.read_page"]
@@ -3070,11 +3065,11 @@ review = "da3c23bf70d7dcdc29557d60e9d367ea127fcea39a315306bd463c71da13dd52"
 
 [internal.solar_os_memory_init]
 reason = "Boot reserves the managed PSRAM region before starting services and producers."
-review = "e8976f8149343cbbd16f0b6b298449a6a6c74c05ff860166a9c8e6a2cf11e94b"
+review = "faa5dd2000a758f2b478208d99471be753eb9f42432ba68d6bb286fb3cdfe427"
 
 [internal.solar_os_memory_arena_init]
 reason = "The Core allocator initializes its managed storage region during memory startup."
-review = "314ca78c8fc7382e9b5e15422cdf070bd5915c9ac423421a6cdef254116de1cf"
+review = "d920873045a1431c39e37201bed479fd0180be21cd659a0bd7dbe7bdb98b2224"
 
 [internal.solar_os_mqtt_init]
 reason = "The startup sequence initializes the Core MQTT registry and restores broker configuration."
@@ -3102,11 +3097,19 @@ review = "6a339e8ac3e906be388b131bfc6ebac3ee140c8a5754125f63196b4e9b2e4960"
 
 [internal.solar_os_power_init]
 reason = "Startup configures the board power policy and initializes runtime power state."
-review = "5143f386c1915bc390a07872016597dbeba913014b171cb4c39c4a2922a52e56"
+review = "deea0ba5d1d773c854dc37d4c454db026754032c79979640d5eb6ac54c5d89bc"
 
 [internal.solar_os_power_poll]
 reason = "The main service loop advances Core power policies and wake transitions."
-review = "d476e5f68b14284841636bcae30a1dbc960c531c1de015c5cd97742aa784f380"
+review = "c6e34ccd9df49fb5b3facd7b6a2ff3713db5076c51e424ba258fe20b65f87ebe"
+
+[internal.solar_os_power_key_request]
+reason = "Board drivers report a power button press for the runtime's KEY short-press handling."
+review = "e8feebe08bc24d71272f88932c8198221f997be74d654066bbe8e319f4e5d6e7"
+
+[internal.solar_os_power_key_take_request]
+reason = "The main service loop consumes a driver's power button request and runs the KEY short-press action."
+review = "9b5e7b054c8034d8d195e49d63be2477649f10841012371a96842af4c3d3b28e"
 
 [internal.solar_os_pwm_init]
 reason = "Boot initializes the Core PWM allocator and board output state."
@@ -3398,7 +3401,7 @@ review = "c504775b0a48353cbe748a34b67b71b8f8591fc425b592c5253c25187a8e402b"
 
 [internal.solar_os_docs_init]
 reason = "Boot revalidates the saved manual catalog and activates the local documentation index."
-review = "f7ce6886f72f80de7374a9a7abd0b6ed1f15258390b29560c91040d18491274b"
+review = "01ce1c6311f43d190cd444aa42470a9ef325d18060afdd34d582b2596d1ab969"
 
 [internal.solar_os_engines_init]
 reason = "Boot creates the engines registry and registers CPU and available SIMD engines before dispatch starts."
@@ -3478,31 +3481,31 @@ review = "f60d1261825de070295f993624ff53ce543e977fc760948f6353ef56eee56522"
 
 [internal.solar_os_power_apply_runtime_policy]
 reason = "Core power policy and Bluetooth wakeup handling apply the effective ESP-IDF power-management state."
-review = "04c9ab76a8680415757340bb67e49ca942c5115a320d87651e419641d7a9d197"
+review = "beecc746d68891be21585e42431c11c8acaccf76af75058ab7144ea9769703b7"
 
 [internal.solar_os_power_begin_explicit_sleep]
 reason = "The power coordinator prepares the temporary runtime policy before entering an explicit system sleep."
-review = "1b0644ada58f1600ca730cdff2b77deb285a391ff2b8ae54159271b62c7cb600"
+review = "83241331eec3f025a6b3ce81ad5ae20db9b7e4f1f56af6d7e2ba0355ff9c9df4"
 
 [internal.solar_os_power_end_explicit_sleep]
 reason = "The power coordinator restores the normal runtime policy after explicit sleep or an aborted transition."
-review = "efaae796846c4c0c13df0284e294a574906d6db275dc8bf784714bc03595126a"
+review = "af6870bbd051fa7bd640271ca4e730d2fa2ff26624eee240542ac5101ed61d3b"
 
 [internal.solar_os_power_begin_suspend]
 reason = "The power coordinator applies suspend policy before it stops display and service work."
-review = "f4236e51d55c62b8a118703d17e94f7c9de1d0eb23b63988f5056a09e2faa092"
+review = "5642d5f7aa61f209d311c25646f50272472e6712224c8bb9a4b0abfe1883a9d1"
 
 [internal.solar_os_power_end_suspend]
 reason = "The power coordinator restores runtime settings before normal session dispatch resumes."
-review = "10ecb44d23ac89f7b1ef5684a35faec9e1e5d06c63cc43c6db2a36ba0b763e67"
+review = "6addb844c74db774c61a0364aeccb0af55a30d20c96a28c6369a9a35a1fb7efa"
 
 [internal.solar_os_power_note_sleep_enter]
 reason = "The power coordinator records the entry timestamp immediately before the firmware sleep call."
-review = "f3b23ae37aebefbb93dd13b262932f058c5d3c41ac2059167e45b858f89223e2"
+review = "e78e213f8763484afa5ca06a56a5832150edb4f5b3fc8feff7d7c35ba0a403dd"
 
 [internal.solar_os_power_note_sleep_exit]
 reason = "The power coordinator records the hardware wake reason and actual sleep outcome for power.status."
-review = "24d6a21992c9fa06d401d9e41d0b325afb8e73d5f789d5dc5b1c4ab84a4c70ce"
+review = "8b59bff360c90c4bb761eabb893a75948a80419a13355dfc90e00b6e605480a7"
 
 [internal.solar_os_identity_init]
 reason = "Core loads and migrates saved identity before network boot. Reading and setting the identity ensure initialization as needed."
@@ -3638,19 +3641,19 @@ review = "3f3491c642dc029cb260ae7983317ebafe4028da33607ca230ee40cf9854b451"
 
 [internal.solar_os_manual_catalog_acquire]
 reason = "The manual service pins the active index through its metadata visits and text reads."
-review = "255fb4bd174c6d1248b106e78beb23ca9896488fa5bfc8b5bf2db23b3c004fa5"
+review = "e6755e4d01b442f43faa22133ef559e947d1f63f1b360333c7c6351f15d2346e"
 
 [internal.solar_os_manual_catalog_release]
 reason = "The manual service releases its index pin after the visit or read finishes."
-review = "602b1c81d22ad1977a147ffc5dfeaf8a18218cc5bfb2affd898f238883c5ac42"
+review = "4fde055ea19d1ddc5cfb7f884f17dfd5630f68dc3f1b1bd345d04ac418a5194b"
 
 [internal.solar_os_docs_manual_snapshot_acquire]
 reason = "The Core manual catalog takes a reference to the signed index while its metadata is borrowed."
-review = "250732fb225b8c4fc5d0c5990c849a03f6763c71cce6ca03b41fb1341c7aed13"
+review = "92f6d98e88f712706fb4a8125b1753d0e422a4ca94fcd9b2787c4d7c63361010"
 
 [internal.solar_os_docs_manual_snapshot_release]
 reason = "The Core manual catalog releases its index reference and retires displaced metadata after the last reader."
-review = "5cb1bcfaf5a01abfe4b9cd109e6027952ecb066599f12e20f684bcb6d898c384"
+review = "4ba51f7031c9888b9abea2420c72118531a240436a9a522435c1560bd941a436"
 
 [internal.solar_os_rtsp_url_parse]
 reason = "The RTSP backend decomposes the connection URL and credentials for its transport, normalization and redaction operations."
@@ -3698,43 +3701,43 @@ review = "65608f7161656f168199f116147279bc9d298d98a120ad389168be7223012914"
 
 [internal.solar_os_memory_arena_alloc]
 reason = "The allocator reserves blocks from the private managed PSRAM arena after selecting a memory class."
-review = "47f218e59e8e21e3428db9566a8d80434280af4b5677ddcc011df59309bc5bf6"
+review = "9883ecd0fa8d2c006e4f6bfce0902d6e1fbb486e96e3e8d69dc62e6aef52218c"
 
 [internal.solar_os_memory_arena_contains]
 reason = "The wrapped allocator identifies its managed-region addresses before dispatching a heap operation."
-review = "fcfd94ce79163b8d7aa8f709b545276e047ada9f907c5781abd9fd641ef09556"
+review = "8449bdbc9fe21958c28d5931c72589fc4708e1a617b48d9bc4884d226c6a1ece"
 
 [internal.solar_os_memory_arena_size]
 reason = "The wrapped allocator resolves allocation sizes for addresses in the managed arena."
-review = "e1a65fd3bf30ee810908858d7b721e1078c1f5f83d2d4738c21959a1dc487dc4"
+review = "1964e2b9831b3eb7b36db303eff7cfc00f0a207e9e3427487a04e15f5f65d847"
 
 [internal.solar_os_memory_arena_resize]
 reason = "The allocator changes a managed block in place while holding the private arena lock."
-review = "e6ce32b0d6916b4a2d83226d4789b3a05c304ee8ffeadc1c2990314c72b7c914"
+review = "18bbb18c14020813c6dc3c89b53b731ac5797aee534d5674d69f5417992084c4"
 
 [internal.solar_os_memory_arena_free]
 reason = "The allocator frees and coalesces managed blocks behind the public buffer and allocation lifetimes."
-review = "84f4e362ad74cb7177c327cbdd1d2f2ee7d3ebcd702c236fdb25e5712fbf4194"
+review = "f8ef85419de883193779f46da574296eb47b9a714ca0907a7d55b43dc725e2fb"
 
 [internal.solar_os_memory_arena_status]
 reason = "The allocator samples private arena bookkeeping to populate the shared memory status record."
-review = "0bbdbd30012f4e1c1386fa78190d0c85b178a9947010639bfa1702823b8dc9e5"
+review = "3a2714b02a1f16f8fb2ded0b0abcce147221c17bb7bc73d2516a60221f6d4a4c"
 
 [internal.solar_os_memory_arena_describe]
 reason = "The allocator attaches the owner and relocation policy to its private block metadata."
-review = "c0927a5fbab222d1a2e27841e16f1c0133fc355cfbad1cf5e1522db98b30ccbd"
+review = "b2e8ee5c87ae7b428d662dc2e2aeca898f9531f130d9161dab3621b7794f85a7"
 
 [internal.solar_os_memory_arena_compact]
 reason = "The allocator relocates movable blocks while holding its arena and buffer locks."
-review = "9ca0899072ee00039a28cad65cfd96c64a4a89ebd68fbdf0760502e85e98b918"
+review = "95f134974c6f14a1dcf3d403be5c52352adae0a437d5b16350c3cdfbe580f2bb"
 
 [internal.solar_os_memory_arena_visit]
 reason = "The allocator walks private block addresses to produce owner totals without publishing block pointers."
-review = "34eb561df37514c76c6c1c8d74e693786f06e21ffbeedf3b8b3bd2a0d95c808e"
+review = "a000ed4e37e1b32b2007d4ebdbc8d3a0a0cf40e3522a91e9b2e4257dd40c6b0c"
 
 [internal.solar_os_memory_pressure]
 reason = "The allocator submits target-specific capability requests during its allocation and retry paths."
-review = "3f78b25bbd94c110adcb8a3fdedd8edab5b6bf417076440e6de7229c51b3164a"
+review = "20f51501e2ab02b457be90ff2ac5ca960dfcc3a18210c2d45daeee3bf5b7c8a0"
 
 [internal.solar_os_task_admit_managed]
 reason = "The Core launch coordinator acquires paired admission for SDK-owned workers before their underlying runtime starts."
@@ -4955,3 +4958,123 @@ review = "319d4e8aec89dafe9692dabe5072b353d6aa66f42fe2daa9173330847d8c3c48"
 [internal.solar_os_tui_screen_begin_minimum]
 reason = "Core selects minimum layout dimensions for built-in screens. Modules use the existing screen API."
 review = "fb3bd9cb49d27b9c90a4e4c6673cf9fa0764c9afec866d0f612135fcccbb1cbe"
+
+[internal.solar_os_vm_mmu_flush]
+reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
+review = "13a1fc25961cb03554b955e94b76600cce783aba665f21a86860476a6a9bac8c"
+
+[internal.solar_os_vm_mmu_free_window]
+reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
+review = "f24130972a91478426961a075ef651a56203bf00e7d1aa80e5ccf744e1e87afb"
+
+[internal.solar_os_vm_mmu_map]
+reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
+review = "388c5149f96fd71059d2e16793cc7c5b8203fe2606af3a7a0d80d4854f60b540"
+
+[internal.solar_os_vm_mmu_paddr]
+reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
+review = "f9b03d9fc07310b3c79524940fd20f6625d75ccadcce28c5bee7a26ab83e5b64"
+
+[internal.solar_os_vm_mmu_reserve]
+reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
+review = "98cfb003488bcdac43dd355d62b8a7e118c06f86c43074e1aa5847d56d99bcf1"
+
+[internal.solar_os_vm_mmu_selftest]
+reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
+review = "66960b353972fa6d767d9832a8989aaa7876838589b616d88418d2bbf32b7eae"
+
+[internal.solar_os_vm_mmu_unmap]
+reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
+review = "387bf0129a0beff94258a74009b74ba872af98e217f763ebbfc701b901b7eaac"
+
+[internal.solar_os_memory_arena_alloc_aligned]
+reason = "The Core allocator carves aligned page runs for swap regions inside its managed storage region."
+review = "1bc0f5270a4d8b5584db32e23ec7844fb5d3946e08b8c08cc67f1adf53d52e87"
+
+[internal.solar_os_memory_page_run_alloc]
+reason = "The swap-region platform takes its physical pages from the memory service; apps never allocate pages directly."
+review = "8e6d9c99d042a799c240ed9d938cd18bd66393582e4315d466dcdee9ff1a05da"
+
+[internal.solar_os_memory_vm_init]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "c76a73f5fc29b1d841d861753ee1d53036eedd811dc07cb472dee0de58a69ac7"
+
+[internal.solar_os_vm_contains]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "ec8ed986223c31273e7db47fa8cb3ab274e79d2d0fb6a89e812ecd7d7d8082f3"
+
+[internal.solar_os_vm_get_status]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "7e4f05d999ca3283bbf10861fa09487103130e6f4aeea7001e3f212a3b814322"
+
+[internal.solar_os_vm_region_base]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "cd9f331aad6580eca4c957527d193c15450d8c06251ebc37a51bb9aeac376c67"
+
+[internal.solar_os_vm_region_create]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "0874e6ee568d73cf10160767361487869d2e637d510106f27144aff7bde59a89"
+
+[internal.solar_os_vm_region_destroy]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "bf1115eab11d41d7cc38d430c7b307a9ae72fdf3bf68aacbb095be59a8a43b38"
+
+[internal.solar_os_vm_region_enter]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "1a25abf564f67caaf2157797d25d7152929d1eceeb0c15abbe78316fd763f7d7"
+
+[internal.solar_os_vm_region_info]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "347dc3aea1c8318d1038f0661d7479eaec863a492bd4820237ea3f370bb4c9e8"
+
+[internal.solar_os_vm_region_leave]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "ef840c4c3b88c3a920522e5e551d223879eb6022e6b6266a51f9df3b7fbe0ebe"
+
+[internal.solar_os_vm_swap_attach]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "3db28d53774620653b2a3f11fbed5ce46f1f7e3f9c73cb0e89cb76b2dfa85f86"
+
+[internal.solar_os_vm_swap_detach]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "2d2b2449587120f395f0e2066d8e8c57eebfa252c4761b030a67a4e2741ae5fd"
+
+[internal.solar_os_vm_swap_out_idle]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "c0f933612b187c2b4bc35db727669868c923a60b0dfa920ce0a6f07dfd719dc9"
+
+[internal.solar_os_vm_mmu_map_pages]
+reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
+review = "b4ac6778d003e02259c88ffc13744d644122a3fec4424eea13d70ea81555f36d"
+
+[internal.solar_os_vm_region_swap_out]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "457adeefd0028989cc2827fce1b7ab11ded08676dcc27322e8870d0d001f03c9"
+
+[internal.solar_os_vm_swap_choice]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "30154012805114dc871431b179e95112df582af039e0c1cf73ee76a0e687745c"
+
+[internal.solar_os_vm_swap_choice_name]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "5287870a2aaa33d1b1edf1611eee5c3314eedd3b41a7f7a1804c7bc6a7a71bbc"
+
+[internal.solar_os_vm_swap_sd_mounted]
+reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
+review = "3fb0d738a864e00f32dbdaa794b6daf689339da7795ff2f5e7eea6f6326221bd"
+
+[internal.solar_os_vm_swap_sd_start]
+reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
+review = "118e8e9f3e7fc64fdd792e53bc8415be7379be8e85cd9d090136327c8244ec14"
+
+[internal.solar_os_vm_swap_sd_stop]
+reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
+review = "5774cac3868bca1ce0f1fb7e2b42f2585b2e8444830bc33088b08afd53293539"
+
+[internal.solar_os_vm_swap_sd_unmounting]
+reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
+review = "8af67fa9394803057d0706fd0ffe131ac6e3bcfb112a2d4cce099b58425753ea"
+
+[internal.solar_os_vm_swap_set_choice]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "72b13198052072dfa4c32d81af58beded7a61337901b1871fa6f7a7a7bad0fc0"

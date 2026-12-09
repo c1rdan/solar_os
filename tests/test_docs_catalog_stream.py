@@ -62,8 +62,16 @@ HARNESS = r'''
 #include "solar_os_docs.h"
 #include "solar_os_json.h"
 #include "solar_os_memory.h"
+#include "solar_os_memory_vm.h"
 
 #define SOLAR_OS_CRYPTO_SHA256_HEX_LEN 65
+
+/* Host builds have no swap regions: the index is packed as one block. */
+static void docs_manual_index_lost(solar_os_vm_region_t *region, void *user)
+{
+    (void)region;
+    (void)user;
+}
 
 static size_t live_bytes, peak_bytes;
 

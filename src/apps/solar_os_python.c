@@ -50,6 +50,7 @@
 #include "solar_os_contacts.h"
 #endif
 #include "solar_os_memory.h"
+#include "solar_os_memory_vm.h"
 #if SOLAR_OS_PACKAGE_SERVICE_DLP_CLIENT
 #include "solar_os_display_link.h"
 #endif
@@ -380,6 +381,13 @@ typedef struct {
     uint32_t jet_generation, jet_count;
     bool jet_busy, jet_ack, jet_suspended;
 #endif
+    /* The heap's swap region (python_heap_region) may be left at idle waits. */
+    bool heap_swappable;
+    /* Its swap device went away with the heap swapped out. */
+    volatile bool heap_lost;
+    /* Set while the Python task is bringing its heap back: python_stop never
+     * deletes the task then, since it may be inside a swap device transfer. */
+    volatile bool heap_entering;
 } python_cold_state_t;
 
 static void *python_app_state;
@@ -598,6 +606,78 @@ static uint8_t *python_alloc_psram_first(size_t len)
     return solar_os_memory_alloc(len,
                                  SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
                                  "python");
+}
+
+/* The MicroPython heap lives in a swap region where the build has them: its
+ * address never changes, but while the Python app sits at an idle wait (the
+ * REPL prompt, sleep_ms, getch, input.read, midi.read) its pages may move to
+ * the swap device and come back on return. Nothing else touches the heap at
+ * those waits: the launcher's interrupt writes only mp_state_ctx, and the
+ * inference and HTTP workers run only inside their own bindings' waits, which
+ * are never idle. The runner path, which borrows its caller's task, keeps the
+ * heap resident. */
+static solar_os_vm_region_t *python_heap_region;
+/* The REPL source or script buffer of the running session, freed if the
+ * session must end without returning from the VM. */
+static void *python_task_buffer;
+
+static void python_heap_on_lost(solar_os_vm_region_t *region, void *user)
+{
+    (void)user;
+    /* A region left behind by a force-stopped session has no state to tell. */
+    if (region == python_heap_region) python_runtime_state->heap_lost = true;
+}
+
+static uint8_t *python_heap_alloc(bool swappable)
+{
+    python_runtime_state->heap_lost = false;
+    solar_os_vm_region_t *region = solar_os_vm_region_create(PYTHON_HEAP_SIZE, "python",
+                                                             python_heap_on_lost, NULL);
+    if (region && solar_os_vm_region_enter(region, 0)) {
+        python_heap_region = region;
+        python_runtime_state->heap_swappable = swappable;
+        return solar_os_vm_region_base(region);
+    }
+    solar_os_vm_region_destroy(region);
+    return python_alloc_psram_first(PYTHON_HEAP_SIZE);
+}
+
+static void python_heap_release(uint8_t *heap)
+{
+    if (!python_heap_region) {
+        solar_os_memory_free(heap);
+        return;
+    }
+    solar_os_vm_region_leave(python_heap_region);
+    solar_os_vm_region_destroy(python_heap_region);
+    python_heap_region = NULL;
+    python_runtime_state->heap_swappable = false;
+}
+
+static void python_heap_idle_begin(void)
+{
+    if (python_runtime_state->heap_swappable) solar_os_vm_region_leave(python_heap_region);
+}
+
+static void python_session_lost(const char *reason);
+
+/* Back from an idle wait: the heap must be resident before Python runs. When
+ * it cannot come back (no memory) the task waits; stopping the app then ends
+ * the session without touching the heap. */
+static void python_heap_idle_end(void)
+{
+    if (!python_runtime_state->heap_swappable) return;
+    python_runtime_state->heap_entering = true;
+    bool told = false;
+    while (!solar_os_vm_region_enter(python_heap_region, 250U)) {
+        if (python_runtime_state->heap_lost) python_session_lost("swap device removed; this Python session is lost");
+        if (python_app.stop_requested) python_session_lost("stopped while swapped out");
+        if (!told) {
+            python_send_message(PYTHON_EVENT_STATUS, "waiting for memory to bring the session back from swap");
+            told = true;
+        }
+    }
+    python_runtime_state->heap_entering = false;
 }
 
 static bool python_path_has_suffix(const char *path, const char *suffix)
@@ -1434,6 +1514,8 @@ static mp_obj_t solaros_time_sleep_ms(mp_obj_t duration_obj)
     if (duration_ticks == 0) {
         duration_ticks = 1;
     }
+    /* The wait reads only task state, so the heap may swap out across it. */
+    python_heap_idle_begin();
     while (!solar_os_micropython_stop_requested() &&
            (xTaskGetTickCount() - started) < duration_ticks) {
         const TickType_t elapsed = xTaskGetTickCount() - started;
@@ -1443,6 +1525,7 @@ static mp_obj_t solaros_time_sleep_ms(mp_obj_t duration_obj)
                                      : pdMS_TO_TICKS(20);
         vTaskDelay(slice > 0 ? slice : 1);
     }
+    python_heap_idle_end();
     if (solar_os_micropython_stop_requested()) {
         solar_os_micropython_check_interrupt();
     }
@@ -2789,7 +2872,9 @@ static mp_obj_t solaros_midi_read(size_t n_args, const mp_obj_t *args)
         if (solar_os_micropython_stop_requested()) {
             solar_os_micropython_check_interrupt();
         }
+        python_heap_idle_begin();
         vTaskDelay(pdMS_TO_TICKS(10));
+        python_heap_idle_end();
     }
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(solaros_midi_read_obj,
@@ -7260,7 +7345,9 @@ static mp_obj_t solaros_input_read(size_t n_args, const mp_obj_t *args)
         if (solar_os_micropython_stop_requested()) {
             solar_os_micropython_check_interrupt();
         }
+        python_heap_idle_begin();
         vTaskDelay(pdMS_TO_TICKS(10));
+        python_heap_idle_end();
     }
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(solaros_input_read_obj,
@@ -7793,14 +7880,15 @@ static mp_obj_t python_read_key(uint32_t timeout_ms)
 
     const TickType_t start = xTaskGetTickCount();
     const TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
-    while (!python_app.stop_requested &&
+    bool got = false;
+    python_heap_idle_begin();
+    while (!got && !python_app.stop_requested &&
            (xTaskGetTickCount() - start) <= timeout_ticks) {
-        if (xQueueReceive(python_app.key_input, &ch, pdMS_TO_TICKS(20)) == pdPASS) {
-            return mp_obj_new_int_from_uint((uint8_t)ch);
-        }
+        got = xQueueReceive(python_app.key_input, &ch, pdMS_TO_TICKS(20)) == pdPASS;
     }
+    python_heap_idle_end();
 
-    return mp_const_none;
+    return got ? mp_obj_new_int_from_uint((uint8_t)ch) : mp_const_none;
 }
 
 static mp_obj_t solaros_tui_getch(size_t n_args, const mp_obj_t *args)
@@ -8640,7 +8728,7 @@ esp_err_t solar_os_python_run(const solar_os_script_run_request_t *request,
         goto cleanup;
     }
 
-    uint8_t *heap = python_alloc_psram_first(PYTHON_HEAP_SIZE);
+    uint8_t *heap = python_heap_alloc(false);
     if (heap == NULL) {
         solar_os_script_run_error(&control, ESP_ERR_NO_MEM, "Python heap allocation failed");
         goto cleanup;
@@ -8711,7 +8799,7 @@ esp_err_t solar_os_python_run(const solar_os_script_run_request_t *request,
     mp_embed_deinit();
     python_app.vm_active = false;
     python_runner_control = NULL;
-    solar_os_memory_free(heap);
+    python_heap_release(heap);
 
 cleanup:
 #if SOLAR_OS_PACKAGE_SERVICE_HID
@@ -8760,6 +8848,7 @@ static bool python_run_repl(void)
         python_send_message(PYTHON_EVENT_ERROR, "repl buffer allocation failed");
         return false;
     }
+    python_task_buffer = source;
 
     size_t source_len = 0;
     bool more = false;
@@ -8770,9 +8859,11 @@ static bool python_run_repl(void)
         python_send_prompt(more ? mp_repl_get_ps2() : mp_repl_get_ps1());
 
         python_input_t input;
+        python_heap_idle_begin();
         while (!python_app.stop_requested &&
                xQueueReceive(python_app.input, &input, pdMS_TO_TICKS(100)) != pdPASS) {
         }
+        python_heap_idle_end();
         if (python_app.stop_requested) {
             break;
         }
@@ -8810,6 +8901,7 @@ static bool python_run_repl(void)
         }
     }
 
+    python_task_buffer = NULL;
     solar_os_memory_free(source);
     return success && (!python_app.stop_requested || python_app.repl_exit_requested);
 }
@@ -8822,6 +8914,7 @@ static bool python_run_script(void)
     const bool is_mpy = python_path_has_suffix(python_app.path, ".mpy");
 
     esp_err_t err = python_load_file(python_app.path, &script, &script_len, !is_mpy);
+    python_task_buffer = script;
     if (err != ESP_OK) {
         char message[PYTHON_EVENT_DATA_MAX];
         snprintf(message, sizeof(message), "load failed: %s", esp_err_to_name(err));
@@ -8846,8 +8939,82 @@ static bool python_run_script(void)
     }
 
 cleanup:
+    python_task_buffer = NULL;
     solar_os_memory_free(script);
     return success;
+}
+
+/* What a session opened outside the MicroPython heap. None of it touches the
+ * heap, so it is also safe when the heap is swapped out for good. */
+static void python_release_native_resources(void)
+{
+    solar_os_input_release_keyboard(&python_app);
+#if SOLAR_OS_PACKAGE_SERVICE_HID
+    python_hid_cleanup();
+#endif
+#if SOLAR_OS_PACKAGE_SERVICE_SYNTH
+    (void)solar_os_synth_voice_stop(PYTHON_SYNTH_OWNER);
+#endif
+#if SOLAR_OS_PACKAGE_SERVICE_MIDI
+    python_midi_destroy();
+#endif
+#if SOLAR_OS_PACKAGE_SERVICE_BLE
+    python_ble_destroy();
+#endif
+#if SOLAR_OS_PACKAGE_SERVICE_BLE_STREAM
+    python_ble_stream_cleanup();
+#endif
+#if SOLAR_OS_PACKAGE_SERVICE_TCP_STREAM
+    python_tcp_stream_cleanup();
+#endif
+#if SOLAR_OS_PACKAGE_SERVICE_NET
+    python_net_destroy();
+#endif
+    python_inference_destroy();
+    python_media_destroy();
+    python_dlp_destroy();
+    python_emotion_destroy();
+    python_jet_destroy();
+    python_aogmaneo_cleanup();
+    python_robot_destroy();
+#if SOLAR_OS_PACKAGE_SERVICE_HTTP_CLIENT
+    python_http_stream_destroy();
+    python_http_session_destroy();
+#endif
+#if SOLAR_OS_PACKAGE_SERVICE_SERVO
+    const esp_err_t servo_cleanup = solar_os_servo_release_owner("python");
+    if (servo_cleanup != ESP_OK) SOLAR_OS_LOGW(TAG, "Servo cleanup: %s", esp_err_to_name(servo_cleanup));
+#endif
+    solar_os_rtc_release_owner("python");
+}
+
+/* The heap is swapped out and cannot or need not come back: its swap device
+ * went away, or the app is stopping. Nothing may touch it, so the VM is not
+ * shut down: the task releases what the session opened outside the heap,
+ * tells the app, and ends here. */
+static void python_session_lost(const char *reason)
+{
+    solar_os_vm_region_destroy(python_heap_region);
+    python_heap_region = NULL;
+    python_runtime_state->heap_swappable = false;
+    python_runtime_state->heap_entering = false;
+    SOLAR_OS_LOGW(TAG, "heap not resident: %s; ending the session", reason);
+    python_release_native_resources();
+    solar_os_memory_free(python_task_buffer);
+    python_task_buffer = NULL;
+#if SOLAR_OS_PACKAGE_SERVICE_IMAGE
+    python_image_close_all();
+#endif
+    python_app.vm_active = false;
+    python_send_message(PYTHON_EVENT_ERROR, reason);
+    python_event_t event = {
+        .type = PYTHON_EVENT_DONE,
+        .success = false,
+    };
+    (void)python_send_event(&event);
+    python_app.task_done = true;
+    python_app.task = NULL;
+    solar_os_task_delete(NULL);
 }
 
 static void python_task(void *arg)
@@ -8859,7 +9026,7 @@ static void python_task(void *arg)
              python_mode_name(),
              xTaskGetCurrentTaskHandle());
 
-    uint8_t *heap = python_alloc_psram_first(PYTHON_HEAP_SIZE);
+    uint8_t *heap = python_heap_alloc(true);
     bool success = false;
     uint32_t stack_min_free = 0;
     if (heap == NULL) {
@@ -8886,48 +9053,11 @@ static void python_task(void *arg)
     }
 
     if (python_app.vm_active) {
-        solar_os_input_release_keyboard(&python_app);
-#if SOLAR_OS_PACKAGE_SERVICE_HID
-        python_hid_cleanup();
-#endif
-#if SOLAR_OS_PACKAGE_SERVICE_SYNTH
-        (void)solar_os_synth_voice_stop(PYTHON_SYNTH_OWNER);
-#endif
-#if SOLAR_OS_PACKAGE_SERVICE_MIDI
-        python_midi_destroy();
-#endif
-#if SOLAR_OS_PACKAGE_SERVICE_BLE
-        python_ble_destroy();
-#endif
-#if SOLAR_OS_PACKAGE_SERVICE_BLE_STREAM
-        python_ble_stream_cleanup();
-#endif
-#if SOLAR_OS_PACKAGE_SERVICE_TCP_STREAM
-        python_tcp_stream_cleanup();
-#endif
-#if SOLAR_OS_PACKAGE_SERVICE_NET
-        python_net_destroy();
-#endif
-        python_inference_destroy();
-        python_media_destroy();
-        python_dlp_destroy();
-        python_emotion_destroy();
-        python_jet_destroy();
-        python_aogmaneo_cleanup();
-        python_robot_destroy();
-#if SOLAR_OS_PACKAGE_SERVICE_HTTP_CLIENT
-        python_http_stream_destroy();
-        python_http_session_destroy();
-#endif
-#if SOLAR_OS_PACKAGE_SERVICE_SERVO
-        const esp_err_t servo_cleanup = solar_os_servo_release_owner("python");
-        if (servo_cleanup != ESP_OK) SOLAR_OS_LOGW(TAG, "Servo cleanup: %s", esp_err_to_name(servo_cleanup));
-#endif
-        solar_os_rtc_release_owner("python");
+        python_release_native_resources();
         mp_embed_deinit();
         python_app.vm_active = false;
     }
-    solar_os_memory_free(heap);
+    python_heap_release(heap);
 
 done:
 #if SOLAR_OS_PACKAGE_SERVICE_IMAGE
@@ -9382,7 +9512,8 @@ static void python_stop(solar_os_context_t *ctx)
              * worker. Never delete that owner task mid-call.
              * Interpreter cancellation remains active while we wait. */
             while ((__atomic_load_n(&python_media_session, __ATOMIC_ACQUIRE) != NULL ||
-                    python_inference_active() || python_imlib_active() || python_emotion_active() || python_jet_active() || python_aogmaneo_active()) &&
+                    python_inference_active() || python_imlib_active() || python_emotion_active() || python_jet_active() || python_aogmaneo_active() ||
+                    python_runtime_state->heap_entering) &&
                    !python_task_stopped(NULL)) {
                 (void)solar_os_script_wait_for_stop(python_task_stopped, NULL,
                     PYTHON_STOP_WAIT_MS, 20U);
@@ -9393,6 +9524,10 @@ static void python_stop(solar_os_context_t *ctx)
                 python_app.task = NULL;
                 python_app.task_done = true;
                 python_app.vm_active = false;
+                /* Like the plain heap before it, the region is left alone: a
+                 * worker the task started may still read it. */
+                python_heap_region = NULL;
+                python_runtime_state->heap_swappable = false;
             }
         }
     }

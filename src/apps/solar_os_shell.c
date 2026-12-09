@@ -910,7 +910,7 @@ static const char * const gesture_unbind_values[] = {"all"};
 #if SOLAR_OS_PACKAGE_SERVICE_ENGINES
 static const char * const engine_subcommands[] = {"status", "list", "reset"};
 #endif
-static const char * const mem_subcommands[] = {"policy", "reclaim", "compact", "owners"};
+static const char * const mem_subcommands[] = {"policy", "reclaim", "compact", "owners", "swap"};
 #if SOLAR_OS_PACKAGE_SERVICE_NATIVE_MODULES
 static const char * const cc_subcommands[] = {"build", "sdk"};
 static const char * const cc_sdk_subcommands[] = {"list", "show", "export"};
@@ -7069,26 +7069,28 @@ static void shell_completion_emit_manual_aliases(shell_completion_match_t *state
 
 static void shell_completion_emit_manual_pages(shell_completion_match_t *state)
 {
-    for (size_t i = 0U; i < solar_os_manual_count(); i++) {
-        const solar_os_manual_page_t *page = solar_os_manual_get(i);
-        if (page != NULL) {
-            shell_completion_emit(state, page->id);
-            shell_completion_emit_manual_aliases(state, page->aliases, NULL);
-        }
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
+    for (size_t i = 0U; i < catalog.count; i++) {
+        const solar_os_manual_page_t *page = &catalog.pages[i];
+        shell_completion_emit(state, page->id);
+        shell_completion_emit_manual_aliases(state, page->aliases, NULL);
     }
+    solar_os_manual_catalog_release(&catalog);
 }
 
 static void shell_completion_emit_manual_references(shell_completion_match_t *state)
 {
-    for (size_t i = 0U; i < solar_os_manual_count(); i++) {
-        const solar_os_manual_page_t *page = solar_os_manual_get(i);
-        if (page != NULL) {
-            char reference[SHELL_INPUT_MAX];
-            snprintf(reference, sizeof(reference), "man:%s", page->id);
-            shell_completion_emit(state, reference);
-            shell_completion_emit_manual_aliases(state, page->aliases, "man:");
-        }
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
+    for (size_t i = 0U; i < catalog.count; i++) {
+        const solar_os_manual_page_t *page = &catalog.pages[i];
+        char reference[SHELL_INPUT_MAX];
+        snprintf(reference, sizeof(reference), "man:%s", page->id);
+        shell_completion_emit(state, reference);
+        shell_completion_emit_manual_aliases(state, page->aliases, "man:");
     }
+    solar_os_manual_catalog_release(&catalog);
 }
 
 static void shell_completion_emit_session_id(shell_completion_match_t *state, uint8_t session_id)

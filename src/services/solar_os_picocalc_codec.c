@@ -20,10 +20,10 @@
 #define PICOCALC_KEY_MOD_SYM 0xa4U
 #define PICOCALC_KEY_MOD_CTRL 0xa5U
 #define PICOCALC_KEY_ESC 0xb1U
-#define PICOCALC_KEY_LEFT 0xb4U
+#define PICOCALC_KEY_LEFT SOLAR_OS_PICOCALC_CODE_LEFT
 #define PICOCALC_KEY_UP 0xb5U
 #define PICOCALC_KEY_DOWN 0xb6U
-#define PICOCALC_KEY_RIGHT 0xb7U
+#define PICOCALC_KEY_RIGHT SOLAR_OS_PICOCALC_CODE_RIGHT
 #define PICOCALC_KEY_CAPS_LOCK 0xc1U
 #define PICOCALC_KEY_BREAK 0xd0U
 #define PICOCALC_KEY_INSERT 0xd1U
@@ -59,8 +59,15 @@ static bool is_modifier(uint8_t code)
         code == PICOCALC_KEY_MOD_CTRL;
 }
 
-/* Map a code to the identity of the physical key that produced it. */
-static uint8_t physical_id(uint8_t code)
+static bool alt_without_shift(uint8_t held_modifiers)
+{
+    return (held_modifiers & SOLAR_OS_INPUT_MOD_ALT) != 0U &&
+        (held_modifiers & SOLAR_OS_INPUT_MOD_SHIFT) == 0U;
+}
+
+/* Map a code to the identity of the physical key that produced it. Insert is
+ * Shift+Enter, or Alt+I. */
+static uint8_t physical_id(uint8_t code, uint8_t held_modifiers)
 {
     if (code >= 'A' && code <= 'Z') {
         return (uint8_t)(code - 'A' + 'a');
@@ -81,48 +88,116 @@ static uint8_t physical_id(uint8_t code)
     case PICOCALC_KEY_END: return PICOCALC_KEY_DEL;
     case PICOCALC_KEY_HOME: return PICOCALC_KEY_TAB;
     case PICOCALC_KEY_BREAK: return PICOCALC_KEY_ESC;
-    case PICOCALC_KEY_INSERT: return PICOCALC_KEY_ENTER;
+    case PICOCALC_KEY_INSERT:
+        return (held_modifiers & SOLAR_OS_INPUT_MOD_ALT) != 0U ? (uint8_t)'i' : PICOCALC_KEY_ENTER;
     case PICOCALC_KEY_PAGE_UP: return PICOCALC_KEY_UP;
     case PICOCALC_KEY_PAGE_DOWN: return PICOCALC_KEY_DOWN;
     default: return code;
     }
 }
 
-/* Translate a controller key code to a SolarOS logical key; 0 if none. */
-static uint8_t logical_key(uint8_t code, uint8_t held_modifiers)
+/* The keymap code for a press: the controller code, except that Alt leaves
+ * letters uppercase and turns I into Insert. */
+static uint8_t keymap_code(uint8_t code, uint8_t held_modifiers)
 {
-    if (code >= PICOCALC_KEY_F1 && code <= PICOCALC_KEY_F9) {
-        return (uint8_t)(SOLAR_OS_KEY_F1 + (code - PICOCALC_KEY_F1));
+    if (code == PICOCALC_KEY_INSERT && (held_modifiers & SOLAR_OS_INPUT_MOD_ALT) != 0U) {
+        return (held_modifiers & SOLAR_OS_INPUT_MOD_SHIFT) != 0U ? (uint8_t)'I' : (uint8_t)'i';
     }
-    if (code >= 0x20U && code <= 0x7eU) {
-        /* With Alt held the controller leaves letters in their uppercase
-         * table form. Hand SolarOS the lowercase letter unless Shift is held. */
-        if (code >= 'A' && code <= 'Z' &&
-            (held_modifiers & SOLAR_OS_INPUT_MOD_ALT) != 0U &&
-            (held_modifiers & SOLAR_OS_INPUT_MOD_SHIFT) == 0U) {
-            return (uint8_t)(code - 'A' + 'a');
+    if (code >= 'A' && code <= 'Z' && alt_without_shift(held_modifiers)) {
+        return (uint8_t)(code - 'A' + 'a');
+    }
+    return code;
+}
+
+/* Default keymap entries: code, HID usage, direct key. A zero key leaves the
+ * output to the usage. */
+typedef struct {
+    uint8_t code;
+    uint8_t usage;
+    uint8_t key;
+} default_entry_t;
+
+static const default_entry_t default_entries[] = {
+    {' ', 0x2cU, ' '},
+    {'-', 0x2dU, '-'}, {'_', 0x2dU, '_'},
+    {'=', 0x2eU, '='}, {'+', 0x2eU, '+'},
+    {'[', 0x2fU, '['}, {'{', 0x2fU, '{'},
+    {']', 0x30U, ']'}, {'}', 0x30U, '}'},
+    {'\\', 0x31U, '\\'}, {'|', 0x31U, '|'},
+    {';', 0x33U, ';'}, {':', 0x33U, ':'},
+    {'\'', 0x34U, '\''}, {'"', 0x34U, '"'},
+    {'`', 0x35U, '`'}, {'~', 0x35U, '~'},
+    {',', 0x36U, ','}, {'<', 0x36U, '<'},
+    {'.', 0x37U, '.'}, {'>', 0x37U, '>'},
+    {'/', 0x38U, '/'}, {'?', 0x38U, '?'},
+    {'!', 0x1eU, '!'}, {'@', 0x1fU, '@'}, {'#', 0x20U, '#'}, {'$', 0x21U, '$'},
+    {'%', 0x22U, '%'}, {'^', 0x23U, '^'}, {'&', 0x24U, '&'}, {'*', 0x25U, '*'},
+    {'(', 0x26U, '('}, {')', 0x27U, ')'},
+    {PICOCALC_KEY_ENTER, 0x28U, 0U},
+    {PICOCALC_KEY_ESC, 0x29U, 0U},
+    {PICOCALC_KEY_BACKSPACE, 0x2aU, 0U},
+    {PICOCALC_KEY_TAB, 0x2bU, 0U},
+    {PICOCALC_KEY_INSERT, 0x49U, 0U},
+    {PICOCALC_KEY_HOME, 0x4aU, 0U},
+    {PICOCALC_KEY_PAGE_UP, 0x4bU, 0U},
+    {PICOCALC_KEY_DEL, 0x4cU, 0U},
+    {PICOCALC_KEY_END, 0x4dU, 0U},
+    {PICOCALC_KEY_PAGE_DOWN, 0x4eU, 0U},
+    {PICOCALC_KEY_RIGHT, 0x4fU, 0U},
+    {PICOCALC_KEY_LEFT, 0x50U, 0U},
+    {PICOCALC_KEY_DOWN, 0x51U, 0U},
+    {PICOCALC_KEY_UP, 0x52U, 0U},
+    {PICOCALC_KEY_BREAK, 0U, SOLAR_OS_KEY_APP_EXIT},
+    {PICOCALC_KEY_F10, 0x43U, 0U},
+    {PICOCALC_KEY_MOD_CTRL, 0xe0U, 0U},
+    {PICOCALC_KEY_MOD_ALT, 0xe2U, 0U},
+    /* Applied by the controller: entries without output. */
+    {PICOCALC_KEY_MOD_SHL, 0U, 0U},
+    {PICOCALC_KEY_MOD_SHR, 0U, 0U},
+    {PICOCALC_KEY_CAPS_LOCK, 0U, 0U},
+};
+
+static void add_entry(solar_os_input_keymap_t *map, uint8_t code, uint8_t usage, uint8_t key)
+{
+    const unsigned slot = ++map->slot_count;
+    map->physical[slot] = code;
+    map->keys[0][slot] = (solar_os_input_keymap_key_t) {.usage = usage, .key = key};
+}
+
+void solar_os_picocalc_default_keymap(solar_os_input_keymap_t *map)
+{
+    if (map == NULL) {
+        return;
+    }
+    memset(map, 0, sizeof(*map));
+    for (uint8_t i = 0U; i < 26U; i++) {
+        add_entry(map, (uint8_t)('a' + i), (uint8_t)(0x04U + i), (uint8_t)('a' + i));
+        add_entry(map, (uint8_t)('A' + i), (uint8_t)(0x04U + i), (uint8_t)('A' + i));
+    }
+    for (uint8_t i = 0U; i < 10U; i++) {
+        const uint8_t digit = i == 9U ? (uint8_t)'0' : (uint8_t)('1' + i);
+        add_entry(map, digit, (uint8_t)(0x1eU + i), digit);
+    }
+    for (uint8_t i = 0U; i < 9U; i++) {
+        add_entry(map, (uint8_t)(PICOCALC_KEY_F1 + i), (uint8_t)(0x3aU + i), 0U);
+    }
+    for (size_t i = 0; i < sizeof(default_entries) / sizeof(default_entries[0]); i++) {
+        add_entry(map, default_entries[i].code, default_entries[i].usage, default_entries[i].key);
+    }
+}
+
+static bool known_code(uint8_t code)
+{
+    if ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z') ||
+        (code >= '0' && code <= '9') || (code >= PICOCALC_KEY_F1 && code <= PICOCALC_KEY_F9)) {
+        return true;
+    }
+    for (size_t i = 0; i < sizeof(default_entries) / sizeof(default_entries[0]); i++) {
+        if (default_entries[i].code == code) {
+            return true;
         }
-        return code;
     }
-    switch (code) {
-    case PICOCALC_KEY_BACKSPACE: return '\b';
-    case PICOCALC_KEY_TAB: return '\t';
-    case PICOCALC_KEY_ENTER: return SOLAR_OS_KEY_ENTER;
-    case PICOCALC_KEY_ESC: return SOLAR_OS_KEY_ESCAPE;
-    case PICOCALC_KEY_UP: return SOLAR_OS_KEY_UP;
-    case PICOCALC_KEY_DOWN: return SOLAR_OS_KEY_DOWN;
-    case PICOCALC_KEY_LEFT: return SOLAR_OS_KEY_LEFT;
-    case PICOCALC_KEY_RIGHT: return SOLAR_OS_KEY_RIGHT;
-    case PICOCALC_KEY_PAGE_UP: return SOLAR_OS_KEY_PAGE_UP;
-    case PICOCALC_KEY_PAGE_DOWN: return SOLAR_OS_KEY_PAGE_DOWN;
-    case PICOCALC_KEY_HOME: return SOLAR_OS_KEY_HOME;
-    case PICOCALC_KEY_END: return SOLAR_OS_KEY_END;
-    case PICOCALC_KEY_DEL: return SOLAR_OS_KEY_DELETE;
-    /* Break (Shift+Esc) is the PicoCalc's interrupt key. */
-    case PICOCALC_KEY_BREAK: return SOLAR_OS_KEY_APP_EXIT;
-    case PICOCALC_KEY_F10: return SOLAR_OS_KEY_F10;
-    default: return 0U;
-    }
+    return false;
 }
 
 static solar_os_picocalc_down_key_t *find_down(
@@ -169,6 +244,32 @@ bool solar_os_picocalc_keyboard_fifo_valid(uint8_t state, uint8_t code)
         (state != SOLAR_OS_PICOCALC_STATE_IDLE || code == 0U);
 }
 
+static solar_os_picocalc_key_result_t decode_modifier(
+    solar_os_picocalc_keyboard_t *keyboard,
+    uint8_t state,
+    uint8_t code,
+    solar_os_picocalc_key_transition_t *transition)
+{
+    /* Sym has no physical key on the PicoCalc. */
+    const uint8_t bit = modifier_bit(code);
+    if (bit == 0U) {
+        return SOLAR_OS_PICOCALC_KEY_NONE;
+    }
+    const bool held = (keyboard->held_modifiers & bit) != 0U;
+    const bool pressed = state != SOLAR_OS_PICOCALC_STATE_RELEASED;
+    /* HOLD repeats of a held modifier, or a release with no press. */
+    if (held == pressed) {
+        return SOLAR_OS_PICOCALC_KEY_NONE;
+    }
+    if (pressed) {
+        keyboard->held_modifiers |= bit;
+    } else {
+        keyboard->held_modifiers &= (uint8_t)~bit;
+    }
+    *transition = (solar_os_picocalc_key_transition_t) {.code = code, .pressed = pressed};
+    return SOLAR_OS_PICOCALC_KEY_TRANSITION;
+}
+
 solar_os_picocalc_key_result_t solar_os_picocalc_keyboard_decode(
     solar_os_picocalc_keyboard_t *keyboard,
     uint8_t state,
@@ -180,39 +281,29 @@ solar_os_picocalc_key_result_t solar_os_picocalc_keyboard_decode(
         code == 0U) {
         return SOLAR_OS_PICOCALC_KEY_NONE;
     }
-
     if (is_modifier(code)) {
-        const uint8_t bit = modifier_bit(code);
-        if (state == SOLAR_OS_PICOCALC_STATE_RELEASED) {
-            keyboard->held_modifiers &= (uint8_t)~bit;
-        } else {
-            keyboard->held_modifiers |= bit;
-        }
-        return SOLAR_OS_PICOCALC_KEY_NONE;
-    }
-    if (code == PICOCALC_KEY_CAPS_LOCK) {
-        /* The controller applies Caps Lock to the letters it reports. */
-        return SOLAR_OS_PICOCALC_KEY_NONE;
+        return decode_modifier(keyboard, state, code, transition);
     }
     if (code == PICOCALC_KEY_POWER) {
         return state == SOLAR_OS_PICOCALC_STATE_PRESSED ?
             SOLAR_OS_PICOCALC_KEY_POWER : SOLAR_OS_PICOCALC_KEY_NONE;
     }
 
-    const uint8_t id = physical_id(code);
+    const uint8_t id = physical_id(code, keyboard->held_modifiers);
     size_t index = 0U;
     solar_os_picocalc_down_key_t *down = find_down(keyboard, id, &index);
 
     if (state == SOLAR_OS_PICOCALC_STATE_RELEASED) {
+        if (down == NULL && code == PICOCALC_KEY_INSERT) {
+            /* Alt changed between press and release: Insert names either the
+             * Enter key or the I key. */
+            down = find_down(keyboard, id == PICOCALC_KEY_ENTER ? (uint8_t)'i' : PICOCALC_KEY_ENTER,
+                             &index);
+        }
         if (down == NULL) {
             return SOLAR_OS_PICOCALC_KEY_NONE;
         }
-        *transition = (solar_os_picocalc_key_transition_t) {
-            .physical_key = id,
-            .key = down->key,
-            .modifiers = down->modifiers,
-            .pressed = false,
-        };
+        *transition = (solar_os_picocalc_key_transition_t) {.code = down->code, .pressed = false};
         remove_down(keyboard, index);
         return SOLAR_OS_PICOCALC_KEY_TRANSITION;
     }
@@ -228,50 +319,131 @@ solar_os_picocalc_key_result_t solar_os_picocalc_keyboard_decode(
         return SOLAR_OS_PICOCALC_KEY_NONE;
     }
 
-    const uint8_t key = logical_key(code, keyboard->held_modifiers);
-    if (key == 0U) {
+    const uint8_t mapped = keymap_code(code, keyboard->held_modifiers);
+    if (!known_code(mapped)) {
         return SOLAR_OS_PICOCALC_KEY_UNSUPPORTED;
     }
     if (keyboard->down_count >= SOLAR_OS_PICOCALC_KEYS_DOWN_MAX) {
         return SOLAR_OS_PICOCALC_KEY_NONE;
     }
-
-    const uint8_t modifiers = keyboard->held_modifiers &
-        (uint8_t)(SOLAR_OS_INPUT_MOD_CTRL | SOLAR_OS_INPUT_MOD_ALT);
     keyboard->down[keyboard->down_count++] = (solar_os_picocalc_down_key_t) {
         .id = id,
-        .key = key,
-        .modifiers = modifiers,
+        .code = mapped,
     };
-    *transition = (solar_os_picocalc_key_transition_t) {
-        .physical_key = id,
-        .key = key,
-        .modifiers = modifiers,
-        .pressed = true,
-    };
+    *transition = (solar_os_picocalc_key_transition_t) {.code = mapped, .pressed = true};
     return SOLAR_OS_PICOCALC_KEY_TRANSITION;
-}
-
-bool solar_os_picocalc_keyboard_pop_down(
-    solar_os_picocalc_keyboard_t *keyboard,
-    solar_os_picocalc_key_transition_t *transition)
-{
-    if (keyboard == NULL || transition == NULL || keyboard->down_count == 0U) {
-        return false;
-    }
-    const solar_os_picocalc_down_key_t last = keyboard->down[--keyboard->down_count];
-    *transition = (solar_os_picocalc_key_transition_t) {
-        .physical_key = last.id,
-        .key = last.key,
-        .modifiers = last.modifiers,
-        .pressed = false,
-    };
-    return true;
 }
 
 bool solar_os_picocalc_keyboard_any_down(const solar_os_picocalc_keyboard_t *keyboard)
 {
     return keyboard != NULL && (keyboard->down_count > 0U || keyboard->held_modifiers != 0U);
+}
+
+bool solar_os_picocalc_keyboard_shift_held(const solar_os_picocalc_keyboard_t *keyboard)
+{
+    return keyboard != NULL && (keyboard->held_modifiers & SOLAR_OS_INPUT_MOD_SHIFT) != 0U;
+}
+
+bool solar_os_picocalc_keyboard_is_down(const solar_os_picocalc_keyboard_t *keyboard,
+                                        uint8_t code)
+{
+    if (keyboard == NULL) {
+        return false;
+    }
+    const uint8_t id = physical_id(code, 0U);
+    for (size_t i = 0; i < keyboard->down_count; i++) {
+        if (keyboard->down[i].id == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void solar_os_picocalc_shift_arrows_reset(solar_os_picocalc_shift_arrows_t *arrows)
+{
+    if (arrows != NULL) {
+        memset(arrows, 0, sizeof(*arrows));
+    }
+}
+
+bool solar_os_picocalc_decode_joystick(const uint8_t data[2], uint8_t *switches)
+{
+    if (data == NULL || switches == NULL || data[0] != SOLAR_OS_PICOCALC_REG_JOYSTICK) {
+        return false;
+    }
+    *switches = data[1];
+    return true;
+}
+
+unsigned solar_os_picocalc_shift_arrows_update(solar_os_picocalc_shift_arrows_t *arrows,
+                                               bool shift_held,
+                                               bool sample_valid,
+                                               uint8_t switches,
+                                               uint8_t held,
+                                               uint32_t now_ms,
+                                               solar_os_picocalc_arrow_transition_t out[2])
+{
+    static const uint8_t bits[2] = {
+        SOLAR_OS_PICOCALC_JOYSTICK_RIGHT, SOLAR_OS_PICOCALC_JOYSTICK_LEFT,
+    };
+    static const uint8_t codes[2] = {PICOCALC_KEY_RIGHT, PICOCALC_KEY_LEFT};
+    unsigned count = 0U;
+
+    if (arrows == NULL || out == NULL) {
+        return 0U;
+    }
+    if (shift_held && !arrows->shift) {
+        arrows->shift_ms = now_ms;
+        arrows->sampled = false;
+    }
+    arrows->shift = shift_held;
+    if (shift_held && sample_valid) {
+        arrows->sampled = true;
+    }
+
+    for (unsigned i = 0U; i < 2U; i++) {
+        const uint8_t bit = bits[i];
+        const bool seen = shift_held && sample_valid && (switches & bit) == 0U;
+        if (seen) {
+            arrows->last_seen_ms[i] = now_ms;
+        }
+        /* Time since the arrow was last seen down, counted from no earlier
+         * than when Shift went down. */
+        const uint32_t since_seen = now_ms - arrows->last_seen_ms[i];
+        const uint32_t since_shift = now_ms - arrows->shift_ms;
+        const uint32_t since = since_seen < since_shift ? since_seen : since_shift;
+        const bool expired = since > SOLAR_OS_PICOCALC_SHIFT_ARROW_RELEASE_MS;
+
+        if ((arrows->down & bit) != 0U) {
+            if (!shift_held || expired) {
+                arrows->down &= (uint8_t)~bit;
+                out[count++] = (solar_os_picocalc_arrow_transition_t) {
+                    .code = codes[i], .pressed = false, .shifted = true,
+                };
+            }
+        } else if (shift_held && (held & bit) != 0U) {
+            /* A plain arrow pressed before Shift. Its release under Shift is
+             * never reported; end it once samples stop showing it. */
+            if (arrows->sampled && expired) {
+                out[count++] = (solar_os_picocalc_arrow_transition_t) {
+                    .code = codes[i], .pressed = false, .shifted = false,
+                };
+            }
+        } else if (seen) {
+            arrows->down |= bit;
+            out[count++] = (solar_os_picocalc_arrow_transition_t) {
+                .code = codes[i], .pressed = true, .shifted = true,
+            };
+        }
+    }
+    return count;
+}
+
+bool solar_os_picocalc_shift_arrows_active(const solar_os_picocalc_shift_arrows_t *arrows)
+{
+    /* After Shift goes up, one more update releases the arrows and clears the
+     * Shift state, so the next Shift press starts afresh. */
+    return arrows != NULL && (arrows->down != 0U || arrows->shift);
 }
 
 void solar_os_picocalc_poll_defaults(solar_os_picocalc_poll_t *poll)
