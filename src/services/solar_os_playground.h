@@ -30,6 +30,9 @@ size_t solar_os_playground_category_count(void);
 bool solar_os_playground_get_category(size_t index,
                                       solar_os_playground_category_t *category);
 size_t solar_os_playground_app_count(void);
+/* Catalog data and board compatibility without probing the installed runtime. */
+bool solar_os_playground_get_app_metadata(size_t index,
+                                         solar_os_playground_app_info_t *app);
 bool solar_os_playground_get_app(size_t index,
                                  solar_os_playground_app_info_t *app);
 bool solar_os_playground_get_installed_app_id(size_t index,
@@ -59,4 +62,5 @@ esp_err_t solar_os_playground_uninstall(
     void *progress_user);
 
 const char *solar_os_playground_runtime_name(solar_os_playground_runtime_t runtime);
+bool solar_os_playground_runtime_available(solar_os_playground_runtime_t runtime);
 const char *solar_os_playground_target_name(solar_os_playground_target_t target);
