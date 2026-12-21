@@ -2,6 +2,47 @@
 
 ## 4.x
 
+- **4.19.8** — 2026-12-18 — Added Synth harmony and arpeggiator, improved
+  preset selection, and enabled rotary navigation on Solar Synth and
+  SolarTerm LTE. Added Waveshare ESP32-S3-CAM V1.1 support, software JPEG
+  encoding for raw-only DVP sensors, and RGB565 capture on supported cameras.
+  Added CH32V003 GPIO expansion and support for codec amplifiers wired to
+  expander pins. Improved ILI9488 color updates and SSD1677 pulse refresh.
+  The ThinkNode M9 keypad gains app shortcuts and editing commands. Notes
+  accepts UTF-8 input and rejects files it cannot load in full. Writer keeps
+  cursor restoration and text clipping on UTF-8 character boundaries.
+  LiveScript supports touch input and lets apps opt into suspend and resume.
+  Package management stays available offline after a firmware update.
+  Playground removes superseded runtime copies after an app update. Fixed
+  crashes in some Playground C terminal apps and restored native terminal
+  access in port shells.
+- **4.19.7** — 2026-12-15 — Added Uxn for ESP32-S3 devices with PSRAM.
+  Run Varvara 79K ROMs with keyboard and pointer input in `uxn`, open `.rom`
+  files from Files, or run console ROMs with `uxncli`. Added Solar Synth board
+  support with a touchscreen, stereo DAC, and MIDI I/O. Messages can set up
+  and start Reticulum connections over TCP or LoRa. QEMU display targets can
+  run without a desktop window and accept input through QMP. Agent now sees
+  all installed tools allowed for the current request. Fixed LiveScript
+  output routing. Port shell closures can be retried after a driver error.
+- **4.19.6** — 2026-12-13 — Added the Polish Programmer keyboard layout and
+  improved UTF-8 editing and case-insensitive Find in Edit and Writer. Fixed
+  UTF-8 cursor movement and deletion in the shell, along with crashes during
+  shell scripts and command completion. Network apps can use the active
+  uplink with Wi-Fi off. BLE keyboard pairing shows progress and passkeys.
+  Restored Python BLE HID access. Messages can add LXMF identities from its
+  instance menu. Added custom signed native-module repositories
+  through `pkg source`. Fixed Agent tool calls with models that require a
+  single system message at the start of the conversation.
+- **4.19.5** — 2026-12-11 — Playground now shows progress for catalog
+  refreshes and app installations, including on-device C builds. Press `Esc`
+  to cancel a refresh or installation in progress. Fixed crashes when loading
+  the local catalog or confirming an app uninstall.
+- **4.19.4** — 2026-12-09 — Added Reticulum as an optional module with
+  LXMF messaging in Chat over TCP or LoRa and message delivery via
+  propagation nodes. MeshCore moves to an installable ESP32-S3 module
+  for radio and BLE companion messaging and streams. Playground can build
+  C projects during installation on ESP32-S3 devices with PSRAM and a
+  C compiler.
 - **4.19.3** — 2026-12-07 — Added support for the optional LiveScript module
   on ESP32-S3 boards with PSRAM, with command completion, `.sc` highlighting
   in `edit`, and downloadable Playground scripts. Added MCP23017 GPIO

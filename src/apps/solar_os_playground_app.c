@@ -38,6 +38,7 @@ typedef struct {
 
 typedef enum {
     PLAYGROUND_OPERATION_NONE,
+    PLAYGROUND_OPERATION_RELOAD,
     PLAYGROUND_OPERATION_REFRESH,
     PLAYGROUND_OPERATION_INSTALL,
     PLAYGROUND_OPERATION_UNINSTALL,
@@ -53,6 +54,7 @@ typedef struct {
     bool searching;
     bool details;
     bool uninstall_prompt;
+    bool uninstall_confirmed;
     bool tui_active;
     bool busy;
     volatile bool stop_requested;
@@ -62,7 +64,12 @@ typedef struct {
     solar_os_playground_target_t target;
     solar_os_playground_app_info_t operation_app;
     solar_os_playground_progress_t progress;
+    const char *build_phase;
+    uint32_t progress_revision;
+    uint32_t rendered_progress_revision;
+    int displayed_build_percent;
     esp_err_t operation_result;
+    char build_detail[96];
     char status[96];
 } playground_app_state_t;
 
@@ -281,6 +288,9 @@ static const char *playground_runtime_short(
     if (runtime == SOLAR_OS_PLAYGROUND_RUNTIME_LIVESCRIPT) {
         return "LS";
     }
+    if (runtime == SOLAR_OS_PLAYGROUND_RUNTIME_C) {
+        return "C";
+    }
     return runtime == SOLAR_OS_PLAYGROUND_RUNTIME_PYTHON ? "Py" : "Lua";
 }
 
@@ -306,24 +316,8 @@ static void playground_render_header(void)
 {
     char header[PLAYGROUND_APP_LINE_MAX];
     if (playground.searching || playground.search[0] != '\0') {
-        snprintf(header,
-                 sizeof(header),
-                 "Playground /%s%s",
-                 playground.search,
+        snprintf(header, sizeof(header), "Playground /%s%s", playground.search,
                  playground.searching ? "_" : "");
-    } else if (playground.busy) {
-        solar_os_playground_progress_t progress;
-        portENTER_CRITICAL(&playground_app_lock);
-        progress = playground.progress;
-        portEXIT_CRITICAL(&playground_app_lock);
-        if (progress.total_known && progress.bytes_total > 0U) {
-            const unsigned percent =
-                (unsigned)((uint64_t)progress.bytes_read * 100U /
-                           progress.bytes_total);
-            snprintf(header, sizeof(header), "Playground %u%%", percent);
-        } else {
-            strlcpy(header, "Playground working...", sizeof(header));
-        }
     } else {
         strlcpy(header, "Playground", sizeof(header));
     }
@@ -393,7 +387,7 @@ static void playground_render_tree(void)
     if (playground.uninstall_prompt) {
         footer = "Uninstall selected application? y/N";
     }
-    if (rows > 1U) {
+    if (rows > 1U && !playground.busy) {
         solar_os_tui_draw_footer(&playground.tui, playground.status,
                                  playground.uninstall_prompt ? footer :
                                      "/ search  Enter select  [i]nstall  [u]ninstall  [r]efresh  [q]uit");
@@ -469,13 +463,70 @@ static void playground_render_details(void)
     if (playground.uninstall_prompt) {
         footer = "Uninstall selected application? y/N";
     }
-    if (rows > 1U) {
+    if (rows > 1U && !playground.busy) {
         solar_os_tui_draw_footer(&playground.tui, playground.status,
                                  playground.uninstall_prompt ? footer :
                                      (installed ?
                                          "[r]un  [i]nstall  [u]ninstall  Esc back" :
                                          "[i]nstall  Esc back"));
     }
+}
+
+static solar_os_playground_progress_stage_t playground_progress_stage(void)
+{
+    portENTER_CRITICAL(&playground_app_lock);
+    const solar_os_playground_progress_stage_t stage = playground.progress.stage;
+    portEXIT_CRITICAL(&playground_app_lock);
+    return stage;
+}
+
+static bool playground_operation_cancellable(void)
+{
+    const solar_os_playground_progress_stage_t stage = playground_progress_stage();
+    return (playground.operation == PLAYGROUND_OPERATION_REFRESH ||
+            playground.operation == PLAYGROUND_OPERATION_INSTALL) &&
+        stage != SOLAR_OS_PLAYGROUND_PROGRESS_UNINSTALL &&
+        stage != SOLAR_OS_PLAYGROUND_PROGRESS_DONE;
+}
+
+static void playground_render_progress(void)
+{
+    portENTER_CRITICAL(&playground_app_lock);
+    const solar_os_playground_progress_t progress = playground.progress;
+    const char *phase = playground.build_phase;
+    playground.rendered_progress_revision = playground.progress_revision;
+    portEXIT_CRITICAL(&playground_app_lock);
+
+    const bool refresh = playground.operation == PLAYGROUND_OPERATION_REFRESH;
+    const bool download = progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_CATALOG ||
+        progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_PACKAGE;
+    const bool package_received = progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_PACKAGE &&
+        progress.total_known && progress.bytes_read >= progress.bytes_total;
+    const char *label;
+    if (playground.operation == PLAYGROUND_OPERATION_RELOAD) {
+        label = "Loading local catalog";
+    } else if (playground.operation == PLAYGROUND_OPERATION_UNINSTALL) {
+        label = "Removing";
+    } else if (progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_UNINSTALL) {
+        label = "Removing previous version";
+    } else if (progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_VERIFY || package_received) {
+        label = refresh ? "Checking catalog" : "Verifying";
+    } else if (progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_INSTALL) {
+        label = refresh ? "Saving catalog" : "Installing";
+    } else if (progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_BUILD) {
+        label = phase ? phase : "Building";
+    } else if (progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_DONE) {
+        label = "Finishing";
+    } else {
+        label = refresh ? "Downloading catalog" : "Downloading";
+    }
+    const bool total_known = progress.total_known && progress.bytes_total > 0U && !package_received &&
+        (download || progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_BUILD);
+    const char *item = playground.operation_app.id[0] ? playground.operation_app.id : NULL;
+    const char *hint = playground.stop_requested ? "Cancelling. Please wait." :
+        playground_operation_cancellable() ? "Esc cancel" : NULL;
+    solar_os_tui_draw_progress_popup(&playground.tui, label, item, hint,
+                                     progress.bytes_read, progress.bytes_total, total_known);
 }
 
 static void playground_render(void)
@@ -485,21 +536,31 @@ static void playground_render(void)
     }
     solar_os_tui_clear(&playground.tui);
     playground_render_header();
-    if (playground.details) {
-        playground_render_details();
-    } else {
-        playground_render_tree();
+    if (!playground.busy ||
+        (playground.operation != PLAYGROUND_OPERATION_RELOAD &&
+         playground.operation != PLAYGROUND_OPERATION_UNINSTALL &&
+         playground_progress_stage() != SOLAR_OS_PLAYGROUND_PROGRESS_UNINSTALL)) {
+        if (playground.details) {
+            playground_render_details();
+        } else {
+            playground_render_tree();
+        }
     }
-    solar_os_tui_set_cursor_visible(&playground.tui, playground.searching);
-    if (playground.searching) {
+    if (playground.busy) {
+        playground_render_progress();
+    }
+    const bool show_cursor = playground.searching && !playground.busy;
+    solar_os_tui_set_cursor_visible(&playground.tui, show_cursor);
+    if (show_cursor) {
         const size_t col = strlen("Playground /") + strlen(playground.search);
         solar_os_tui_move(&playground.tui, 0U, col);
     }
     solar_os_tui_refresh(&playground.tui);
 }
 
-static void playground_progress(
+static void playground_build_progress(
     const solar_os_playground_progress_t *progress,
+    const char *phase,
     void *user)
 {
     (void)user;
@@ -508,7 +569,14 @@ static void playground_progress(
     }
     portENTER_CRITICAL(&playground_app_lock);
     playground.progress = *progress;
+    playground.build_phase = phase;
+    playground.progress_revision++;
     portEXIT_CRITICAL(&playground_app_lock);
+}
+
+static void playground_progress(const solar_os_playground_progress_t *progress, void *user)
+{
+    playground_build_progress(progress, NULL, user);
 }
 
 static void playground_operation_task(void *arg)
@@ -516,17 +584,18 @@ static void playground_operation_task(void *arg)
     (void)arg;
     esp_err_t err = ESP_ERR_INVALID_STATE;
     switch (playground.operation) {
+    case PLAYGROUND_OPERATION_RELOAD:
+        err = solar_os_playground_reload();
+        break;
     case PLAYGROUND_OPERATION_REFRESH:
         err = solar_os_playground_refresh(&playground.stop_requested,
                                           playground_progress,
                                           NULL);
         break;
     case PLAYGROUND_OPERATION_INSTALL:
-        err = solar_os_playground_install(&playground.operation_app,
-                                          playground.target,
-                                          &playground.stop_requested,
-                                          playground_progress,
-                                          NULL);
+        err = solar_os_playground_install_with_detail(&playground.operation_app,
+            playground.target, &playground.stop_requested, playground_progress, NULL,
+            playground_build_progress, playground.build_detail, sizeof(playground.build_detail));
         break;
     case PLAYGROUND_OPERATION_UNINSTALL:
         err = solar_os_playground_uninstall(&playground.operation_app,
@@ -560,6 +629,10 @@ static bool playground_start_operation(
         memset(&playground.operation_app, 0, sizeof(playground.operation_app));
     }
     memset(&playground.progress, 0, sizeof(playground.progress));
+    playground.build_phase = NULL;
+    playground.progress_revision++;
+    playground.displayed_build_percent = -2;
+    playground.build_detail[0] = '\0';
     playground.operation_result = ESP_OK;
     playground.task_done = false;
     playground.stop_requested = false;
@@ -594,31 +667,53 @@ static void playground_finish_operation(void)
     }
     playground.busy = false;
     playground.task = NULL;
-    if (result == ESP_OK) {
+    const playground_operation_t completed_operation = playground.operation;
+    playground.operation = PLAYGROUND_OPERATION_NONE;
+    if (completed_operation == PLAYGROUND_OPERATION_RELOAD) {
+        if (playground.tui_active) {
+            playground_collapse_all_but_first_populated();
+            if (!solar_os_playground_catalog_available()) {
+                snprintf(playground.status, sizeof(playground.status),
+                         "local catalog unavailable (%s) - press r to refresh",
+                         esp_err_to_name(result));
+            }
+        } else {
+            strlcpy(playground.status,
+                    result == ESP_OK ? "local catalog loaded" : esp_err_to_name(result),
+                    sizeof(playground.status));
+        }
+    } else if (result == ESP_OK) {
         const char *message = "done";
-        if (playground.operation == PLAYGROUND_OPERATION_REFRESH) {
+        if (completed_operation == PLAYGROUND_OPERATION_REFRESH) {
             message = "catalog refreshed";
             playground_collapse_all_but_first_populated();
             playground.cursor = 0U;
             playground.top = 0U;
-        } else if (playground.operation == PLAYGROUND_OPERATION_INSTALL) {
+        } else if (completed_operation == PLAYGROUND_OPERATION_INSTALL) {
             message = "application installed";
-        } else if (playground.operation == PLAYGROUND_OPERATION_UNINSTALL) {
+        } else if (completed_operation == PLAYGROUND_OPERATION_UNINSTALL) {
             message = "application uninstalled";
         }
         strlcpy(playground.status, message, sizeof(playground.status));
+    } else if (completed_operation == PLAYGROUND_OPERATION_INSTALL &&
+               playground_progress_stage() == SOLAR_OS_PLAYGROUND_PROGRESS_UNINSTALL) {
+        snprintf(playground.status, sizeof(playground.status),
+                 "Installed. Previous version cleanup failed (%s). Reinstall to retry.",
+                 esp_err_to_name(result));
     } else if (playground.stop_requested) {
         strlcpy(playground.status, "cancelled", sizeof(playground.status));
+    } else if (playground.build_detail[0]) {
+        snprintf(playground.status, sizeof(playground.status), "Build failed: %.81s", playground.build_detail);
     } else {
         snprintf(playground.status,
                  sizeof(playground.status),
                  "failed: %s",
                  esp_err_to_name(result));
     }
-    const playground_operation_t completed_operation = playground.operation;
-    playground.operation = PLAYGROUND_OPERATION_NONE;
     if (!playground.tui_active) {
         solar_os_shell_io_t *io = playground_io(playground.ctx);
+        if (playground.displayed_build_percent != -2)
+            solar_os_shell_io_write(io, "\r              \r");
         if (completed_operation == PLAYGROUND_OPERATION_INSTALL &&
             result == ESP_OK) {
             solar_os_shell_io_printf(io,
@@ -717,11 +812,10 @@ static void playground_begin_install(void)
 
 static void playground_begin_uninstall(void)
 {
-    solar_os_playground_app_info_t app;
-    if (!playground_selected_app(&app)) {
+    if (!playground_selected_app(&playground.operation_app)) {
         return;
     }
-    if (!solar_os_playground_is_installed(&app, NULL, 0U)) {
+    if (!solar_os_playground_is_installed(&playground.operation_app, NULL, 0U)) {
         strlcpy(playground.status,
                 "application is not installed",
                 sizeof(playground.status));
@@ -847,19 +941,14 @@ static bool playground_handle_reload_command(solar_os_context_t *ctx)
         return false;
     }
     solar_os_shell_io_t *io = playground_io(ctx);
-    int exit_code = 0;
     if (argc != 2) {
         solar_os_shell_io_writeln(io, "usage: playground reload");
-        exit_code = 2;
-    } else {
-        const esp_err_t err = solar_os_playground_reload();
-        solar_os_shell_io_printf(
-            io,
-            "playground: %s\n",
-            err == ESP_OK ? "local catalog loaded" : esp_err_to_name(err));
-        exit_code = err == ESP_OK ? 0 : 1;
+        playground_command_finish(ctx, 2);
+    } else if (!playground_start_operation(
+                   PLAYGROUND_OPERATION_RELOAD, NULL, SOLAR_OS_PLAYGROUND_TARGET_AUTO)) {
+        solar_os_shell_io_writeln(io, "playground: worker could not start");
+        playground_command_finish(ctx, 1);
     }
-    playground_command_finish(ctx, exit_code);
     return true;
 }
 
@@ -1016,20 +1105,22 @@ static esp_err_t playground_start(solar_os_context_t *ctx)
     if (command_mode) {
         solar_os_context_set_app_class(ctx, SOLAR_OS_APP_CLASS_COMMAND);
     }
-    if (solar_os_playground_init() != ESP_OK) {
-        return ESP_FAIL;
-    }
     memset(&playground, 0, sizeof(playground));
     playground.ctx = ctx;
-    if (playground_handle_source_command(ctx)) {
-        return ESP_OK;
-    }
-    if (playground_handle_delete_command(ctx) ||
-        playground_handle_storage_command(ctx) ||
-        playground_handle_reload_command(ctx) ||
-        playground_handle_search_command(ctx) ||
-        playground_handle_install_command(ctx)) {
-        return ESP_OK;
+    if (command_mode) {
+        if (playground_handle_reload_command(ctx)) {
+            return ESP_OK;
+        }
+        if (solar_os_playground_init() != ESP_OK) {
+            return ESP_FAIL;
+        }
+        if (playground_handle_source_command(ctx) ||
+            playground_handle_delete_command(ctx) ||
+            playground_handle_storage_command(ctx) ||
+            playground_handle_search_command(ctx) ||
+            playground_handle_install_command(ctx)) {
+            return ESP_OK;
+        }
     }
     const bool force_refresh = argc == 2 &&
         strcmp(solar_os_context_argv(ctx, 1), "refresh") == 0;
@@ -1043,11 +1134,6 @@ static esp_err_t playground_start(solar_os_context_t *ctx)
         return ESP_OK;
     }
 
-    esp_err_t reload_err = ESP_OK;
-    if (!force_refresh) {
-        reload_err = solar_os_playground_reload();
-    }
-    playground_collapse_all_but_first_populated();
     esp_err_t err = solar_os_tui_screen_begin(&playground.tui, ctx);
     if (err != ESP_OK) {
         solar_os_shell_io_printf(
@@ -1058,16 +1144,14 @@ static esp_err_t playground_start(solar_os_context_t *ctx)
         return ESP_OK;
     }
     playground.tui_active = true;
+    const playground_operation_t operation = force_refresh ?
+        PLAYGROUND_OPERATION_REFRESH : PLAYGROUND_OPERATION_RELOAD;
     if (force_refresh) {
-        (void)playground_start_operation(
-            PLAYGROUND_OPERATION_REFRESH, NULL, SOLAR_OS_PLAYGROUND_TARGET_AUTO);
-    } else if (!solar_os_playground_catalog_available()) {
-        snprintf(playground.status,
-                 sizeof(playground.status),
-                 "local catalog unavailable (%s) - press r to refresh",
-                 esp_err_to_name(reload_err));
+        playground_collapse_all_but_first_populated();
     }
-    playground_render();
+    if (!playground_start_operation(operation, NULL, SOLAR_OS_PLAYGROUND_TARGET_AUTO)) {
+        playground_render();
+    }
     return ESP_OK;
 }
 
@@ -1157,9 +1241,37 @@ static bool playground_event(solar_os_context_t *ctx,
         return false;
     }
     if (event->type == SOLAR_OS_EVENT_TICK) {
-        playground_finish_operation();
-        if (playground.busy) {
+        if (playground.uninstall_confirmed) {
+            playground.uninstall_confirmed = false;
+            (void)playground_start_operation(
+                PLAYGROUND_OPERATION_UNINSTALL,
+                &playground.operation_app,
+                SOLAR_OS_PLAYGROUND_TARGET_AUTO);
             playground_render();
+            return true;
+        }
+        playground_finish_operation();
+        if (playground.busy && !playground.tui_active) {
+            portENTER_CRITICAL(&playground_app_lock);
+            const solar_os_playground_progress_t progress = playground.progress;
+            portEXIT_CRITICAL(&playground_app_lock);
+            if (progress.stage == SOLAR_OS_PLAYGROUND_PROGRESS_BUILD) {
+                const int percent = progress.total_known ? (int)progress.bytes_read : -1;
+                if (percent != playground.displayed_build_percent) {
+                    playground.displayed_build_percent = percent;
+                    solar_os_shell_io_t *io = playground_io(ctx);
+                    if (percent < 0) solar_os_shell_io_write(io, "\rBuilding...   ");
+                    else solar_os_shell_io_printf(io, "\rBuilding %3d%% ", percent);
+                    solar_os_shell_io_flush(io);
+                }
+            }
+        } else if (playground.busy) {
+            portENTER_CRITICAL(&playground_app_lock);
+            const uint32_t revision = playground.progress_revision;
+            portEXIT_CRITICAL(&playground_app_lock);
+            if (revision != playground.rendered_progress_revision) {
+                playground_render();
+            }
         }
         return true;
     }
@@ -1167,6 +1279,18 @@ static bool playground_event(solar_os_context_t *ctx,
         return true;
     }
     const uint8_t ch = (uint8_t)event->data.ch;
+    if (playground.uninstall_confirmed) {
+        return true;
+    }
+    if (playground.busy && playground.tui_active && playground_operation_cancellable() &&
+        (ch == SOLAR_OS_KEY_ESCAPE || ch == 0x03U)) {
+        if (!playground.stop_requested) {
+            playground.stop_requested = true;
+            solar_os_playground_cancel();
+            playground_render();
+        }
+        return true;
+    }
     if (playground.searching) {
         (void)playground_handle_search(ch);
         playground_render();
@@ -1175,13 +1299,9 @@ static bool playground_event(solar_os_context_t *ctx,
     if (playground.uninstall_prompt) {
         playground.uninstall_prompt = false;
         if (ch == 'y' || ch == 'Y') {
-            solar_os_playground_app_info_t app;
-            if (playground_selected_app(&app)) {
-                (void)playground_start_operation(
-                    PLAYGROUND_OPERATION_UNINSTALL,
-                    &app,
-                    SOLAR_OS_PLAYGROUND_TARGET_AUTO);
-            }
+            /* Start and draw the operation after the input dispatch unwinds. */
+            playground.uninstall_confirmed = true;
+            return true;
         }
         playground_render();
         return true;

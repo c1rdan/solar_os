@@ -14,6 +14,12 @@
 #include "solar_os_shell.h"
 #include "solar_os_shell_common.h"
 #include "solar_os_storage.h"
+#if SOLAR_OS_PACKAGE_SERVICE_PLAYGROUND
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "solar_os_playground_build.h"
+#include "solar_os_task.h"
+#endif
 
 static esp_err_t native_shell_write(const char *text, size_t text_len, void *user)
 {
@@ -42,6 +48,19 @@ static esp_err_t native_shell_launch_foreground(solar_os_context_t *ctx,
     else solar_os_shell_diag_esp(io, command, err,
         "foreground apps require a display shell and at most seven arguments", NULL);
     return err;
+}
+
+static esp_err_t native_shell_launch_livescript(solar_os_context_t *ctx,
+    const char *path, int argc, char **argv)
+{
+    const solar_os_app_t *app = NULL;
+    const esp_err_t err = solar_os_native_foreground_resolve_livescript(path, &app);
+    if (err != ESP_OK) {
+        solar_os_shell_diag_esp(solar_os_shell_command_io(ctx), "livescript",
+            err, "could not prepare foreground session", NULL);
+        return err;
+    }
+    return native_shell_launch_foreground(ctx, "livescript", path, app, argc, argv);
 }
 
 static bool native_shell_cancelled(void *user)
@@ -82,6 +101,12 @@ static esp_err_t native_shell_run(solar_os_shell_io_t *io,
     };
     char detail[128];
     esp_err_t err;
+    /* Port shells and command workers can run outside an application callback.
+     * Bind native commands to the launching context for terminal services. */
+    solar_os_application_scope_t scope;
+    const solar_os_app_t *owner = solar_os_application_descriptor();
+    if (!owner) owner = ctx->app;
+    solar_os_application_scope_enter(&scope, owner ? owner : solar_os_shell_app(), ctx);
     if (builtin_entry) {
         int status = 0;
         err = solar_os_native_run_builtin(builtin_entry, argc, argv, &options, &status);
@@ -94,6 +119,7 @@ static esp_err_t native_shell_run(solar_os_shell_io_t *io,
                                               result,
                                               detail,
                                               sizeof(detail));
+    solar_os_application_scope_leave(&scope);
     if (err != ESP_OK) {
         solar_os_shell_diag_esp(io, command, err, detail, NULL);
     }
@@ -108,6 +134,45 @@ esp_err_t solar_os_shell_run_native_builtin(solar_os_context_t *ctx,
 }
 
 #if SOLAR_OS_PACKAGE_SERVICE_PLAYGROUND
+#define PLAYGROUND_COMMAND_STACK (16U * 1024U)
+SOLAR_OS_TASK_REQUIRE_FOREGROUND_STACK(PLAYGROUND_COMMAND_STACK);
+
+typedef struct {
+    solar_os_context_t *ctx;
+    solar_os_shell_io_t *io;
+    const char *path;
+    int argc;
+    char **argv;
+    SemaphoreHandle_t done;
+    esp_err_t result;
+} playground_command_t;
+
+static void native_shell_playground_worker(void *arg)
+{
+    playground_command_t *work = arg;
+    work->result = native_shell_run(work->io, "playground", work->path,
+        work->argc, work->argv, NULL, work->ctx, NULL);
+    xSemaphoreGive(work->done);
+    solar_os_task_delete_internal(NULL);
+}
+
+typedef struct {
+    solar_os_shell_io_t *io;
+    bool active;
+} native_shell_build_t;
+
+static void native_shell_build_progress(const solar_os_playground_progress_t *progress, void *user)
+{
+    native_shell_build_t *build = user;
+    build->active = true;
+    solar_os_shell_io_t *io = build->io;
+    if (progress->total_known)
+        solar_os_shell_io_printf(io, "\rBuilding %3u%% ", (unsigned)progress->bytes_read);
+    else
+        solar_os_shell_io_write(io, "\rBuilding...   ");
+    solar_os_shell_io_flush(io);
+}
+
 esp_err_t solar_os_shell_run_livescript(solar_os_context_t *ctx, char *script)
 {
     char path[SOLAR_OS_STORAGE_PATH_MAX];
@@ -117,9 +182,68 @@ esp_err_t solar_os_shell_run_livescript(solar_os_context_t *ctx, char *script)
         return err;
     }
 
-    char *argv[] = {"livescript", "run", script};
-    return native_shell_run(solar_os_shell_command_io(ctx),
+    solar_os_shell_io_t *io = solar_os_shell_command_io(ctx);
+    char binary[SOLAR_OS_STORAGE_PATH_MAX], detail[96] = {0};
+    native_shell_build_t build = {.io = io};
+    const solar_os_playground_build_options_t options = {
+        .cancel = native_shell_cancelled, .cancel_user = ctx,
+        .progress = native_shell_build_progress, .progress_user = &build,
+        .detail = detail, .detail_len = sizeof(detail),
+    };
+    err = solar_os_playground_prepare_livescript(script, binary, sizeof(binary), &options);
+    if (build.active) {
+        solar_os_shell_io_write(io, "\r              \r");
+        solar_os_shell_io_flush(io);
+    }
+    if (err != ESP_OK) {
+        solar_os_shell_diag_esp(io, "playground", err, detail[0] ? detail : "could not build LiveScript", NULL);
+        return err;
+    }
+    if (ctx->gfx) {
+        char *argv[] = {"livescript", binary};
+        return native_shell_launch_livescript(ctx, path, 2, argv);
+    }
+    char *argv[] = {"livescript", "run", binary};
+    return native_shell_run(io,
                             argv[0], path, 3, argv, NULL, ctx, NULL);
+}
+
+esp_err_t solar_os_shell_run_playground_elf(solar_os_context_t *ctx,
+    const char *path, int argc, char **argv)
+{
+    solar_os_shell_io_t *io = solar_os_shell_command_io(ctx);
+    const solar_os_app_t *app = NULL;
+    char detail[160] = {0};
+    const esp_err_t err = solar_os_native_foreground_resolve(path, &app, detail, sizeof(detail));
+    if (err != ESP_OK) {
+        solar_os_shell_diag_esp(io, "playground", err, detail, NULL);
+        return err;
+    }
+    if (app) return native_shell_launch_foreground(ctx, "playground", path, app, argc, argv);
+    if (solar_os_shell_io_kind(io) != SOLAR_OS_SHELL_IO_KIND_TERMINAL)
+        return native_shell_run(io, "playground", path, argc, argv, NULL, ctx, NULL);
+
+    /* A display command can run from a deeply nested input callback on app_main.
+     * Wait for the worker so the launching context and its terminal stay owned
+     * by this command until its ELF and services have been released. */
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    if (!done) {
+        solar_os_shell_diag_esp(io, "playground", ESP_ERR_NO_MEM, "could not allocate command worker", NULL);
+        return ESP_ERR_NO_MEM;
+    }
+    playground_command_t work = {
+        .ctx = ctx, .io = io, .path = path, .argc = argc, .argv = argv, .done = done,
+    };
+    if (solar_os_task_create_pinned_internal(native_shell_playground_worker,
+            "playground-c", PLAYGROUND_COMMAND_STACK, &work, tskIDLE_PRIORITY + 1U,
+            NULL, tskNO_AFFINITY, SOLAR_OS_TASK_ROLE_FOREGROUND) != pdPASS) {
+        vSemaphoreDelete(done);
+        solar_os_shell_diag_esp(io, "playground", ESP_ERR_NO_MEM, "could not start command worker", NULL);
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(done, portMAX_DELAY);
+    vSemaphoreDelete(done);
+    return work.result;
 }
 #endif
 
@@ -226,6 +350,27 @@ bool solar_os_shell_try_native_module(solar_os_context_t *ctx,
     }
     if (app != NULL) {
         return native_shell_launch_foreground(ctx, argv[0], path, app, argc, argv) != ESP_OK;
+    }
+    if (ctx->gfx && !strcmp(argv[0], "livescript") && argc > 1) {
+        const int file_index = !strcmp(argv[1], "run") ? 2 : 1;
+        if (argc > file_index) {
+            const char *filename = argv[file_index];
+            const size_t length = strlen(filename);
+            const bool script = (length >= 3U && !strcmp(filename + length - 3U, ".sc")) ||
+                (length >= 4U && !strcmp(filename + length - 4U, ".bin"));
+            const int launch_argc = argc - file_index + 1;
+            if (script && launch_argc <= SOLAR_OS_APP_ARG_MAX) {
+                char *launch_argv[SOLAR_OS_APP_ARG_MAX] = {argv[0]};
+                bool fits = true;
+                for (int i = 1; i < launch_argc; ++i) {
+                    launch_argv[i] = argv[file_index + i - 1];
+                    if (strlen(launch_argv[i]) >= SOLAR_OS_APP_ARG_LEN) fits = false;
+                }
+                if (fits) {
+                    return native_shell_launch_livescript(ctx, path, launch_argc, launch_argv) != ESP_OK;
+                }
+            }
+        }
     }
     (void)native_shell_run(solar_os_shell_command_io(ctx),
                            argv[0],

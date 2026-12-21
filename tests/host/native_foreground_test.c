@@ -8,6 +8,7 @@
 #include "solar_os_native_app_abi.h"
 #include "../../src/services/solar_os_memory.h"
 #define FOREGROUND_STOP_WAIT_US 5000000ULL
+#define FOREGROUND_CONSOLE_QUEUE_LENGTH 8U
 #define SOLAR_OS_TASK_STOP_POLL_MS 20U
 #define SOLAR_OS_TASK_REAP_WAIT_MS 100U
 #define SOLAR_OS_PACKAGE_SERVICE_AUDIO 1
@@ -25,11 +26,30 @@ static bool solar_os_input_source_get(size_t i, solar_os_input_source_info_t *ou
 #define pdTRUE 1
 static struct { solar_os_native_foreground_pointer_v1_t events[32]; unsigned count; } pointer_queue;
 static struct { solar_os_native_foreground_axis_v1_t events[32]; unsigned count; } axis_queue;
+typedef struct { size_t length; char text[128]; } foreground_console_output_t;
+static foreground_console_output_t console_chunk;
+typedef struct { char text[128]; } solar_os_shell_io_t;
 typedef struct { void **state_slot; } solar_os_app_t;
-typedef struct { solar_os_app_t *app; void *gfx; bool streaming; } solar_os_context_t;
+typedef struct {
+    solar_os_app_t *app;
+    void *gfx, *terminal;
+    solar_os_shell_io_t *shell_io;
+    bool streaming;
+} solar_os_context_t;
+static void solar_os_shell_io_init_terminal(solar_os_shell_io_t *io, void *terminal)
+{
+    assert(terminal);
+    io->text[0] = '\0';
+}
+static esp_err_t solar_os_shell_io_write_len(solar_os_shell_io_t *io, const char *text, size_t length)
+{
+    assert(strlen(io->text) + length < sizeof(io->text));
+    strncat(io->text, text, length);
+    return ESP_OK;
+}
 typedef struct { int unused; } solar_os_app_registry_entry_t;
 typedef struct { solar_os_native_app_manifest_v2_t manifest; atomic_bool active;
-    solar_os_app_registry_entry_t registry; char owner[32]; } foreground_slot_t;
+    solar_os_app_registry_entry_t registry; char owner[32]; bool command; } foreground_slot_t;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 static int foreground_slots_lock;
@@ -49,6 +69,7 @@ typedef struct {
     bool worker_started, keyboard_captured, themed_index2;
     int result, exit_code;
     char detail[160];
+    int command_storage;
     void *gfx, *keys, *pointers, *axes, *presenter, *audio, *console;
 } foreground_state_t;
 static foreground_state_t first, second;
@@ -72,6 +93,11 @@ static unsigned sequence, audio_order, presenter_order, release_order, deletions
 static bool presenter_fail;
 static jmp_buf reboot;
 static const solar_os_native_foreground_api_v1_t foreground_api = {0};
+static const void *solar_os_native_storage_get_service(const char *name, uint32_t abi,
+    uint32_t size, void *storage)
+{
+    return !strcmp(name, "storage") && abi == 1 && size <= sizeof(int) ? storage : NULL;
+}
 static void *solar_os_native_run_service_user(void) { return scope; }
 static TaskHandle_t xTaskGetCurrentTaskHandle(void) { return current; }
 static uint64_t foreground_time_us(void) { return clock_us; }
@@ -129,6 +155,13 @@ static int xQueueSend(void *queue, const void *event, unsigned timeout) {
     return pdTRUE;
 }
 static int xQueueReceive(void *queue, void *event, unsigned timeout) {
+    if (queue == &console_chunk) {
+        assert(!timeout);
+        if (!console_chunk.length) return 0;
+        *(foreground_console_output_t *)event = console_chunk;
+        console_chunk.length = 0;
+        return pdTRUE;
+    }
     if (queue == &axis_queue) {
         assert(!timeout);
         if (!axis_queue.count) return 0;
@@ -188,6 +221,22 @@ static void setup(void) {
 }
 int main(void) {
     setup(); char busy[32];
+    slots[0].command = true;
+    solar_os_shell_io_t io = {0};
+    contexts[0].shell_io = &io;
+    console_chunk = (foreground_console_output_t){.length = 12U, .text = "last message"};
+    first.console = &console_chunk;
+    mode = 3;
+    foreground_stop(&contexts[0]);
+    assert(!first.console && !console_chunk.length && deletions == 2);
+    assert(strcmp(io.text, "last message") == 0);
+
+    setup();
+    assert(!foreground_get_service("storage", 1, sizeof(int), &first));
+    slots[0].command = true;
+    assert(foreground_get_service("storage", 1, sizeof(int), &first) == &first.command_storage);
+    assert(!foreground_get_service("storage", 1, sizeof(int), &second));
+    slots[0].command = false;
     assert(foreground_set_memory_reclaimer(release_cache, &first) == SOLAR_OS_NATIVE_OK);
     assert(foreground_set_memory_reclaimer(release_cache, &first) == SOLAR_OS_NATIVE_ERROR_INVALID_STATE);
     assert(foreground_cache_reclaim(NULL, &first) == 0 && cache_calls == 0);
@@ -320,8 +369,17 @@ int main(void) {
     mode = 6;
     assert(foreground_console_gfx_acquire(&surface) == SOLAR_OS_NATIVE_OK);
     assert(surface == first.gfx && atomic_load(&first.console_gfx_applied));
+    assert(!foreground_console_gfx_take_redraw());
+    atomic_store(&first.redraw_requested, true);
+    current = &token[1];
+    assert(!foreground_console_gfx_take_redraw());
+    current = &token[0];
+    assert(foreground_console_gfx_take_redraw());
+    assert(!foreground_console_gfx_take_redraw());
     assert(foreground_console_gfx_release() == SOLAR_OS_NATIVE_OK);
     assert(!atomic_load(&first.console_gfx_applied));
+    atomic_store(&first.redraw_requested, true);
+    assert(!foreground_console_gfx_take_redraw());
     first.gfx = NULL;
     assert(foreground_console_gfx_acquire(&surface) == SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED);
     assert(!surface);

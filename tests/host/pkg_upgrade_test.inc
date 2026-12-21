@@ -25,6 +25,9 @@
 #define SOLAR_OS_HTTP_METHOD_GET 0
 #define ESP_LOGW(...) ((void)0)
 static atomic_bool module_operation_running;
+static uint32_t source_generation;
+bool solar_os_module_catalog_is_current(const solar_os_module_catalog_t *catalog)
+{ return catalog && catalog->source_generation == source_generation; }
 static solar_os_module_package_t published_packages[SOLAR_OS_MODULE_PACKAGE_COUNT_MAX];
 static solar_os_module_catalog_t published;
 static char payloads[SOLAR_OS_MODULE_PACKAGE_COUNT_MAX][64];
@@ -371,7 +374,9 @@ static void test_consumers_and_legacy(void)
     assert(solar_os_module_upgrade_apply(plan, NULL, &done, detail, sizeof(detail)) == ESP_OK && done == 1);
     solar_os_module_upgrade_plan_free(plan); assert(access("modules/legacy.app.elf", F_OK));
     solar_os_module_installed_info_t info;
+    strcpy(published.host_version, "4.18.3");
     assert(solar_os_module_package_inspect(&published, p->type, p->id, NULL, &info) == ESP_OK && info.compatibility == SOLAR_OS_MODULE_COMPATIBILITY_VERIFIED);
+    strcpy(published.host_version, SOLAR_OS_VERSION);
     assert(solar_os_storage_write_file("modules/apps/legacy.elf", "changed", 7, false) == ESP_OK);
     assert(solar_os_module_package_inspect(&published, p->type, p->id, NULL, &info) == ESP_OK && !info.version[0] && info.compatibility == SOLAR_OS_MODULE_COMPATIBILITY_UNKNOWN);
     plan = plan_for(NULL); assert(plan->count == 1 && !plan->entries[0].previous_version[0]);
@@ -381,6 +386,10 @@ static void test_consumers_and_legacy(void)
     reset(); catalog_error = ESP_ERR_NOT_SUPPORTED; plan = NULL;
     assert(solar_os_module_upgrade_plan(NULL, NULL, &plan, detail, sizeof(detail)) == ESP_ERR_NOT_SUPPORTED && !plan);
     assert(strstr(detail, "pkg update") && !atomic_load(&module_operation_running) && !allocations);
+    reset();
+    strcpy(published.host_version, "4.18.3");
+    assert(solar_os_module_upgrade_plan(NULL, NULL, &plan, detail, sizeof(detail)) == ESP_ERR_NOT_SUPPORTED && !plan);
+    assert(strstr(detail, "pkg update") && !fetches && !atomic_load(&module_operation_running) && !allocations);
 }
 
 static void test_missing_dependencies_and_full_catalog(void)
@@ -603,6 +612,10 @@ static void test_driver_install_and_remove(void)
     const char path[] = "modules/drivers/sht40-driver.elf";
     package(0, id, SOLAR_OS_MODULE_TYPE_DRIVER, "1.0.0", "verified driver");
     solar_os_module_install_result_t result;
+    solar_os_module_catalog_t previous = {.source_generation = source_generation + 1U};
+    assert(solar_os_module_package_install_from_catalog(id, &previous, NULL, &result, detail, sizeof(detail)) ==
+        ESP_ERR_INVALID_STATE);
+    assert(!fetches && strstr(detail, "source changed") && !atomic_load(&module_operation_running));
     fail_activation = true;
     assert(solar_os_module_package_install(id, NULL, &result, detail, sizeof(detail)) == ESP_FAIL);
     assert(!active[0] && access(path, F_OK) != 0);

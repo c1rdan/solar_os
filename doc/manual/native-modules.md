@@ -65,23 +65,26 @@ Application ABI 2 runs `main(argc, argv)` on a declared foreground worker with
 versioned display, input, storage, timing and optional audio services. Resumable
 apps retain code and state across session switches; see [Native apps](native-app.md).
 
-Run `pkg` without arguments to open the package manager. It loads the saved
-signed catalog without a network request and checks its signature and host
-compatibility again. Apps, Jobs, Libraries and Drivers appear as collapsible
-folders, including when empty. Arrows navigate the
-tree, Enter opens a folder or module details, and Left returns to the parent.
+Run `pkg` without arguments to open the package manager. It reads installed
+modules from storage and verifies the saved signed catalog offline. After a
+firmware upgrade, it can reuse the saved catalog if the target and native ABI
+match, and checks each module's requirements against the running firmware.
+Apps, Jobs, Libraries and Drivers appear as collapsible folders, including
+when empty. Arrows navigate the tree, Enter opens a folder or module details,
+and Left returns to the parent.
 Entries provided by the firmware show `[B] Built in`. Installed downloads show
 `[I]` and incompatible entries show `[!]`. On firmware with built-in Lua, the
 `lua` command uses that runtime. `U` can still remove a downloaded copy of Lua
 from storage.
 
-Press `R` to refresh and save the signed catalog, `I` to install or replace the
-selected module, or `U` to remove it. Install and removal require confirmation.
+Press `R` to refresh and save the signed catalog for the running firmware or
+`I` to install or replace the selected catalog module. Use `U` to remove a
+downloaded module, including when the catalog is unavailable. Install and
+removal require confirmation.
 Operations show progress popups and a result popup; Esc cancels a download or
 closes a popup. Confirmation defaults to No. The catalog and signature are
 stored under `/modules/.catalog/` on the preferred storage volume. A failed
-refresh leaves the previous catalog available. A catalog for a different host
-firmware version is not used; press `R` after a firmware update.
+refresh leaves the saved files intact. Press `R` to retry.
 After a successful catalog check, `pkg install` completion uses that verified
 catalog. `pkg remove` and `pkg upgrade` completion read the installed module
 directories. `pkg installed` shows versions and checks compatibility using the
@@ -160,6 +163,39 @@ Keep resources alive if shutdown must be retried.
 Use `cc sdk list`, `cc sdk show HEADER`, and `cc sdk export NEW_DIRECTORY` to
 browse or export the headers installed on the device. See [C compiler](c.md).
 
+## Use a development repository
+
+`pkg source` shows the active native-module repository. To select a custom
+repository, pass its HTTP or HTTPS base URL and a local PEM file containing the
+repository's ECDSA P-256 public key. Verify the key before trusting it. A
+repository can supply native code that runs with firmware privileges.
+
+```text
+pkg source https://example.com/ota/modules --key /sdcard/dev-public.pem
+pkg update
+```
+
+The server must publish `catalog.json` and `catalog.sig` under
+`<base-url>/<running-solaros-version>/`, along with the ELF files at the paths
+named in the catalog. `catalog.sig` contains the base64-encoded DER ECDSA
+P-256/SHA-256 signature of the exact catalog bytes. Signature, ELF hash, target,
+and ABI checks apply to every repository. The URL and key are saved across
+reboots, and cached catalogs are tied to that pair. Run `pkg update` after
+changing the source to get its catalog.
+
+After publishing a new build of an installed job, replace it without rebooting.
+
+```text
+job stop my-job
+pkg unload my-job
+pkg install my-job
+job start my-job
+```
+
+`pkg install` fetches the latest catalog. Use `pkg source reset` to return to the
+built-in repository and key. Firmware OTA and Playground have their own source
+settings.
+
 ## Update installed modules
 
 ```text
@@ -176,16 +212,15 @@ library jet: 1.11.0 -> 1.12.0 (available for upgrade)
 
 This command downloads package information only. It also reports compatibility
 with the current OS. Compatibility is verified when installed bytes match a
-compatible entry in the current signed catalog. A different or missing entry
-leaves installed compatibility unverified; this does not by itself mean the
-module cannot run. An exact match to an incompatible entry is reported as
-incompatible. Run `pkg update` again after a firmware update.
+signed catalog entry whose requirements the running firmware meets. A different
+or missing entry leaves installed compatibility unverified. An exact match to
+an incompatible entry is reported as incompatible.
 
 `pkg upgrade` uses the saved catalog, shows the changes and download size, and
 asks `Apply these changes? [y/N]`. Enter cancels. Use `pkg upgrade ID` to select
 one installed module and its required dependencies. Add `-y` to accept the shown
-plan without a prompt, including in shell scripts. A usable saved catalog is
-required; run `pkg update` first.
+plan without a prompt, including in shell scripts. Run `pkg update` to obtain
+the catalog for the running firmware before upgrading modules.
 
 Versions and exact library dependencies are saved beside installed ELF files.
 Older installations and manually changed files may show `unknown` as their
