@@ -4869,51 +4869,51 @@ review = "8e6d9c99d042a799c240ed9d938cd18bd66393582e4315d466dcdee9ff1a05da"
 
 [internal.solar_os_memory_vm_init]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "c76a73f5fc29b1d841d861753ee1d53036eedd811dc07cb472dee0de58a69ac7"
+review = "0b950f57c96f7fab17bd6b129d810f4e15934794ec87a83dafbb03e4600963f4"
 
 [internal.solar_os_vm_contains]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "ec8ed986223c31273e7db47fa8cb3ab274e79d2d0fb6a89e812ecd7d7d8082f3"
+review = "15bcdab7cad9b6be4b45c63766990f5ec5373a0f74bf0b0c674d57feb5b0a285"
 
 [internal.solar_os_vm_get_status]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "7e4f05d999ca3283bbf10861fa09487103130e6f4aeea7001e3f212a3b814322"
+review = "964f6f7fba6bbe33766fffd22af611390774b6ac8eaf1f756ad4ba2df321b7e8"
 
 [internal.solar_os_vm_region_base]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "cd9f331aad6580eca4c957527d193c15450d8c06251ebc37a51bb9aeac376c67"
+review = "16ce1909a6a2c55db499fadf8892be905c0e8deed182b31b7af94d38b044c660"
 
 [internal.solar_os_vm_region_create]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "0874e6ee568d73cf10160767361487869d2e637d510106f27144aff7bde59a89"
+review = "fc821200daba2b881060eb1c3a842ebe9144a5d6c69dbca9446f656d4bab9921"
 
 [internal.solar_os_vm_region_destroy]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "bf1115eab11d41d7cc38d430c7b307a9ae72fdf3bf68aacbb095be59a8a43b38"
+review = "17a6fa5d74e64ef70fb960019eccd73b40e2c78ecbdf05cf808766595ab37fb2"
 
 [internal.solar_os_vm_region_enter]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "1a25abf564f67caaf2157797d25d7152929d1eceeb0c15abbe78316fd763f7d7"
+review = "c47f101d1a632c84c3746fd969b560379507f536309c72bea61c242397dad191"
 
 [internal.solar_os_vm_region_info]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "347dc3aea1c8318d1038f0661d7479eaec863a492bd4820237ea3f370bb4c9e8"
+review = "83a1c0e5752f802dde4a2c6c3cfea0a6695fa0873c6d2b63ee25eb73d094e9ad"
 
 [internal.solar_os_vm_region_leave]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "ef840c4c3b88c3a920522e5e551d223879eb6022e6b6266a51f9df3b7fbe0ebe"
+review = "160437f6221d6051d371c766741322eca47b6a98536d3734257a6da9605ce7ab"
 
 [internal.solar_os_vm_swap_attach]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "3db28d53774620653b2a3f11fbed5ce46f1f7e3f9c73cb0e89cb76b2dfa85f86"
+review = "1afa956039c3889448c538f1adb4b02701b167107a96cb30570af637e1b7d984"
 
 [internal.solar_os_vm_swap_detach]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "2d2b2449587120f395f0e2066d8e8c57eebfa252c4761b030a67a4e2741ae5fd"
+review = "2b9ce95122a16f87622a3eaace51253773a45e2a76b6f9660d6ba98ffb02aadd"
 
 [internal.solar_os_vm_swap_out_idle]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "c0f933612b187c2b4bc35db727669868c923a60b0dfa920ce0a6f07dfd719dc9"
+review = "f3d67a3c13dfa080852c7485e143c18a5d0454bb525c3082dc15a509d980f73c"
 
 [internal.solar_os_vm_mmu_map_pages]
 reason = "The memory service remaps PSRAM pages behind swap regions; apps reach memory only through the allocator."
@@ -4921,15 +4921,15 @@ review = "b4ac6778d003e02259c88ffc13744d644122a3fec4424eea13d70ea81555f36d"
 
 [internal.solar_os_vm_region_swap_out]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "457adeefd0028989cc2827fce1b7ab11ded08676dcc27322e8870d0d001f03c9"
+review = "0c5191fd0dafab8de15a3f633ef14c06a39328b4372962ef78c036b843ac058b"
 
 [internal.solar_os_vm_swap_choice]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "30154012805114dc871431b179e95112df582af039e0c1cf73ee76a0e687745c"
+review = "51c4b817c05c9049a3c7751ebb01db221e5d54b430a531eb914527c9d9983546"
 
 [internal.solar_os_vm_swap_choice_name]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "5287870a2aaa33d1b1edf1611eee5c3314eedd3b41a7f7a1804c7bc6a7a71bbc"
+review = "bce853f307cdd94c30751f133063651bc6c297df152d4fd0d2f739d84ccb9c5b"
 
 [internal.solar_os_vm_swap_sd_mounted]
 reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
@@ -4949,7 +4949,7 @@ review = "8af67fa9394803057d0706fd0ffe131ac6e3bcfb112a2d4cce099b58425753ea"
 
 [internal.solar_os_vm_swap_set_choice]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
-review = "72b13198052072dfa4c32d81af58beded7a61337901b1871fa6f7a7a7bad0fc0"
+review = "ddf7c9f764ed47a3bad01ef1d21489d0db77a88cb2f58f2fc9cf4a6ce8df2fee"
 
 [internal.solar_os_credentials_location]
 reason = "Core services name the credentials file in an error when a stored identity is missing. Modules use the credential record operations."
@@ -5066,3 +5066,95 @@ review = "a28459154d321ac8d4167e8be2eaa62c4dd4437a3a6044734053df76456b2191"
 [internal.solar_os_ble_nimble_keyboard_security]
 reason = "The private HID central transport forwards link security and passkey events to the core keyboard pairing policy."
 review = "d7ace1acd9c1729d66b45186234c91bc49991ed75e7e876ef2d2ee2eb2b75c68"
+
+[internal.solar_os_app_memory_alloc]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "119aff24b7e3dc5211e21955d6fa29df73d8876999ca12bdb87280f6fd469450"
+
+[internal.solar_os_app_memory_calloc]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "fe5827287f036785f106cd9a862ffbc6b45193d4625db770186a64c8c9abc6db"
+
+[internal.solar_os_app_memory_realloc]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "4259dc9b8a4289daa6c029d9374b5dd3f819c98642d913abf305ebd4b52f979e"
+
+[internal.solar_os_app_memory_pin]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "1cc356a6bfee74d8b395f23d54b9b33f10015edc4a1b0888c94848a6daa5e1b6"
+
+[internal.solar_os_app_memory_swappable]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "cc9d93cfa71613095d0aca107e4f8d02df7958a9374146facd34a799ef9852b7"
+
+[internal.solar_os_app_memory_enter]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "034a5a8ffc5200c3623e2c526c86b5512b60efd1a13b51851874aacd65bec0ef"
+
+[internal.solar_os_app_memory_leave]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "78f0964eec2dace1aaa223bf449a7761917ddd33098684562122693a00228d87"
+
+[internal.solar_os_app_memory_entered]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "fcfe19257d3be565ac4b558cffb7a5e952caf4d7d8cab8438d0f123849dfb301"
+
+[internal.solar_os_app_memory_miss_resume]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "e128946034e19f135e47f0b157ca0d5267662a67fbf3cc062ff30d382a896fb6"
+
+[internal.solar_os_app_memory_take_missed_resume]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "b187c79f876fce5ae4409e4ff53b59c700ebe701c5f9a4bb4f9cdf56e37ed539"
+
+[internal.solar_os_app_memory_release]
+reason = "The application lifecycle swaps an app's memory; modules get it through the memory service without knowing."
+review = "723873ba57e1dda275fa7f339e7a87c1d164be894fd2d90104af350481488bc9"
+
+[internal.solar_os_frame_presenter_init_for_app]
+reason = "Core places the frame buffers of a module's video in the module's memory. Modules use the foreground video API."
+review = "14d8e8db150737e5de803c71700255f7a483a79994a2f30ae77f6ce7fffeab96"
+
+[internal.solar_os_vm_swap_ready]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "40ce67fc6c0e9b2788b0a053bef2b9a0cd4ec1db398ace322bd7fac193126a80"
+
+[internal.solar_os_vm_window]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "64d4b7d3e6807ab3d32b29b57e8668571cbccdf8666e45855a964f2ef607b302"
+
+[internal.solar_os_vm_heap_init]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "320f88781aab4a642d639c2a5f94e36e1390d1d3f1044fd1fab5e7ff3290ff50"
+
+[internal.solar_os_vm_heap_create]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "beeb4d82fb2cec4abb164dd9a75431677f6e673993fc29ecb60463b256853548"
+
+[internal.solar_os_vm_heap_destroy]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "87c4e8af0f05f9e68fa128006669975a29870a5263f16973010774759159e645"
+
+[internal.solar_os_vm_heap_alloc]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "f98cf9377e92be5660517a22cfe5fd6ad6d6976fcbc8567ee87d2a0de3d8f31e"
+
+[internal.solar_os_vm_heap_enter]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "16ab9b3ce59715f214d53adf1ab599008c5b6a3f34223da5f669cb482b035577"
+
+[internal.solar_os_vm_heap_leave]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "6db7c92b1dbcdb7e6f50220ba6427838ccd9d8c8a1c821dc2e71dc5a9e07a4d1"
+
+[internal.solar_os_vm_heap_entered]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "b7c3ae84b59c0382518fe0c67410a03f692226db37c84b6368618b5848a86924"
+
+[internal.solar_os_vm_heap_free]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "97738c69207ed25912d5ec8ab23ff5149c431408c7f780a12c0d392f4d02108c"
+
+[internal.solar_os_vm_heap_realloc]
+reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
+review = "9cfa12b69bc98821b5cfba0202013b93811165dbc837d81ad1adbc2e55580be8"

@@ -1,15 +1,18 @@
 [flavor]
-name = "picocalc"
-description = "SolarOS for the Clockwork PicoCalc with an ESP32-S3-Pico: the full selection without drivers for absent hardware or the messaging services."
+name = "full_with_swap"
+description = "The full selection for the Clockwork PicoCalc with an ESP32-S3-Pico: 2 MB of PSRAM backed by swap, without drivers for hardware the PicoCalc does not have."
 
-# The ESP32-S3-Pico maps only 2 MB of PSRAM. Under `full`, the chat gateway and
-# message store reserve about 800 KB of it at boot, which leaves no block large
-# enough for the 512 KB Python heap. This profile therefore omits chat, the chat
-# gateway and server, IRC, SC2 and MeshCore, plus drivers for hardware the
-# PicoCalc does not have: other displays, touch, cameras, radios, GNSS, modems,
-# sensors, RTC and fuel-gauge chips, other keyboards and input devices, I2S
-# audio, SPI SD cards and header actuators (servo, motor, encoder, 1-Wire,
-# GPIO keys).
+# The ESP32-S3-Pico maps only 2 MB of PSRAM, too little for the software in
+# `full`. This profile keeps that software and adds swap: large buffers that no
+# one is using move to the 8 MB SPI PSRAM on the mainboard, or to a file on the
+# SD card. See "Swap regions" in doc/memory-policy.md.
+#
+# The groups of `full` that are missing here are drivers for hardware the
+# PicoCalc does not have, and the programs that need that hardware (radio link,
+# scanner and POCSAG, photo, handwriting and on-screen keyboard). Their code
+# would take internal RAM, which swap cannot provide. The list is in
+# tests/test_flavor_packages.py, so a new group in `full` has to be added here
+# or there.
 
 [groups]
 hardware_shell = true
@@ -62,6 +65,7 @@ ssh = true
 http_client = true
 web_browser = true
 ftp = true
+git = true
 telnet = true
 tcp_streams = true
 http_server = true
@@ -76,7 +80,16 @@ inbox = true
 contacts = true
 email = true
 agent = true
+chat = true
+chat_gateway = true
+gateway_sync = true
+irc = true
+sc2 = true
+chat_server = true
 espnow = true
+meshcore = true
+meshcore_ble = true
+reticulum = true
 audio_commands = true
 speech = true
 player = true
@@ -93,6 +106,7 @@ sketch = true
 invaders = true
 python = true
 lua = true
+cc = true
 playground = true
 dlp_client = true
 sdmmc = true

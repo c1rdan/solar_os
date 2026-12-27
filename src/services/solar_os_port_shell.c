@@ -596,9 +596,7 @@ static esp_err_t port_app_suspend(port_shell_state_t *state,
         return ESP_ERR_NOT_SUPPORTED;
     }
 
-    if (session->app->suspend != NULL) {
-        solar_os_app_suspend(session->app, &state->ctx);
-    }
+    solar_os_app_suspend(session->app, &state->ctx);
     port_app_update_title(state, session);
     portENTER_CRITICAL(&port_shells_lock);
     session->suspended = true;

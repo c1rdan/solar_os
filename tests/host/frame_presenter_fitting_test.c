@@ -88,6 +88,10 @@ static void *solar_os_memory_calloc(size_t count, size_t size, int policy, const
 static void *solar_os_memory_realloc(void *ptr, size_t size, int policy, const char *owner)
 { (void)policy; (void)owner; assert(size); return realloc(ptr, size); }
 static void solar_os_memory_free(void *ptr) { free(ptr); }
+static void *solar_os_app_memory_alloc(const void *app, size_t size, int policy, const char *owner)
+{ assert(!app); return solar_os_memory_alloc(size, policy, owner); }
+static void *solar_os_app_memory_realloc(const void *app, void *ptr, size_t size, int policy, const char *owner)
+{ assert(!app); return solar_os_memory_realloc(ptr, size, policy, owner); }
 static void *xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage) { return storage; }
 static void *xSemaphoreCreateBinaryStatic(StaticSemaphore_t *storage) { return storage; }
 static int xSemaphoreTake(void *semaphore, unsigned timeout)

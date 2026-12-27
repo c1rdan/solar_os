@@ -20,7 +20,7 @@ class NativeInputProducersTest(unittest.TestCase):
                 '-I', str(ROOT / 'src/shell'), '-I', str(ROOT / 'components/u8g2/src/clib'),
                 str(ROOT / 'tests/host/native_input_producers_test.c'), str(ROOT / 'src/services/solar_os_input.c'),
                 str(ROOT / 'src/services/solar_os_keys.c'), str(ROOT / 'src/services/solar_os_input_composition.c'), str(ROOT / 'src/services/solar_os_native_input.c'),
-                str(ROOT / 'src/services/solar_os_native_handles.c'), str(ROOT / 'tests/host/native_no_library.c'), str(ROOT / 'src/solar_os.c'),
+                str(ROOT / 'src/services/solar_os_native_handles.c'), str(ROOT / 'tests/host/native_no_library.c'), str(ROOT / 'src/solar_os.c'), str(ROOT / 'tests/host/app_memory_absent.c'),
                 str(ROOT / 'tests/host/application_delay.c'),
                 '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True, timeout=20)

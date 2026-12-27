@@ -110,6 +110,7 @@ esp_err_t solar_os_vm_swap_sd_start(void)
     if (err == ESP_OK) {
         const solar_os_vm_swap_device_t device = {
             .name = "sd", .size = bytes, .read = swap_read, .write = swap_write,
+            .removable = true,
         };
         err = solar_os_vm_swap_attach(&device);
     }

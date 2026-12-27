@@ -6,7 +6,12 @@
 #include <unistd.h>
 #include "solar_os_memory.h"
 
+typedef struct { int unused; } solar_os_app_t;
+typedef struct { solar_os_app_t app; } foreground_slot_t;
+static bool solar_os_app_memory_swappable(const solar_os_app_t *app) { (void)app; return false; }
+
 typedef struct {
+    foreground_slot_t *slot;
     atomic_bool cache_ready, cache_reclaiming, stop_requested;
     size_t (*cache_release)(void *user);
     void *cache_user;
@@ -18,7 +23,8 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
 static bool entered, release;
 static atomic_bool completed, resumed;
-static foreground_state_t state;
+static foreground_slot_t slot;
+static foreground_state_t state = {.slot = &slot};
 static size_t cache_release(void *user)
 {
     assert(user == &state);

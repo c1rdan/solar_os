@@ -16,6 +16,7 @@
 #include "sdkconfig.h"
 #include "solar_os_log.h"
 #include "solar_os_memory_vm.h"
+#include "solar_os_vm_heap.h"
 
 void __real_heap_caps_free(void *ptr);
 void *__real_heap_caps_malloc(size_t bytes, uint32_t caps);
@@ -37,6 +38,23 @@ static solar_os_memory_class_t last_failure_class;
 static size_t last_failure_size;
 static char last_failure_tag[SOLAR_OS_MEMORY_TAG_MAX];
 static solar_os_memory_arena_t memory_arena;
+/* Addresses of swap regions. Kept here because solar_os_memory_free() must not
+ * call into flash before it knows that ptr is not an ordinary-heap block. */
+static uintptr_t vm_window_start;
+static size_t vm_window_bytes;
+#define memory_in_vm_window(ptr) ((uintptr_t)(ptr) - vm_window_start < vm_window_bytes)
+
+/* Behind esp_ptr_external_ram(). Without swap regions in the answer, the SD
+ * driver takes a region for internal RAM and gives it to a DMA engine that
+ * cannot reach it: writes store zeros and reads leave the buffer unchanged. */
+#if CONFIG_SPIRAM
+bool __real_esp_psram_check_ptr_addr(const void *ptr);
+bool IRAM_ATTR __wrap_esp_psram_check_ptr_addr(const void *ptr)
+{
+    return memory_in_vm_window(ptr) || __real_esp_psram_check_ptr_addr(ptr);
+}
+#endif
+
 static StaticSemaphore_t arena_mutex_storage;
 static SemaphoreHandle_t arena_mutex;
 static atomic_bool reclaim_running;
@@ -100,6 +118,8 @@ void solar_os_memory_init(void)
     memory_arena_setup();
     /* Swap regions take their physical pages from the arena set up above. */
     solar_os_memory_vm_init();
+    solar_os_vm_heap_init();
+    solar_os_vm_window(&vm_window_start, &vm_window_bytes);
 }
 
 static void arena_lock(void) { (void)xSemaphoreTake(arena_mutex, portMAX_DELAY); }
@@ -808,6 +828,18 @@ void *solar_os_memory_realloc(void *ptr,
     if (!memory_class_valid(memory_class)) {
         return NULL;
     }
+    if (memory_in_vm_window(ptr)) {
+        size_t before;
+        void *resized = solar_os_vm_heap_realloc(ptr, size, &before);
+        if (resized || !before) return resized;
+        /* Its heap cannot grow: continue in ordinary memory. */
+        resized = solar_os_memory_alloc(size, memory_class, tag);
+        if (resized) {
+            memcpy(resized, ptr, before < size ? before : size);
+            solar_os_memory_free(ptr);
+        }
+        return resized;
+    }
 
     if (arena_mutex && (solar_os_memory_arena_contains(&memory_arena, ptr) ||
         size >= SOLAR_OS_PSRAM_BULK_MIN_BYTES ||
@@ -931,6 +963,10 @@ void IRAM_ATTR solar_os_memory_free(void *ptr)
         arena_lock();
         (void)solar_os_memory_arena_free(&memory_arena, ptr);
         arena_unlock();
+        return;
+    }
+    if (memory_in_vm_window(ptr)) {
+        solar_os_vm_heap_free(ptr);
         return;
     }
     __real_heap_caps_free(ptr);

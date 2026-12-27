@@ -2137,11 +2137,19 @@ static void mem_swap_status(solar_os_shell_io_t *term)
     }
 }
 
+/* The scratch region may go to a removable device: a card pulled during the
+ * test makes swap-in fail, which the test reports. */
+static void mem_swap_test_lost(solar_os_vm_region_t *region, void *user)
+{
+    (void)region;
+    (void)user;
+}
+
 /* Swap a scratch region out and back count times, checking every word. */
 static void mem_swap_test(solar_os_shell_io_t *term, unsigned count)
 {
     const size_t bytes = 2U * SOLAR_OS_VM_PAGE_SIZE;
-    solar_os_vm_region_t *region = solar_os_vm_region_create(bytes, "mem.swaptest", NULL, NULL);
+    solar_os_vm_region_t *region = solar_os_vm_region_create(bytes, "mem.swaptest", mem_swap_test_lost, NULL);
     if (!region || !solar_os_vm_region_enter(region, 0)) {
         solar_os_shell_io_writeln(term, "swap test: no region (window or PSRAM full)");
         solar_os_vm_region_destroy(region);

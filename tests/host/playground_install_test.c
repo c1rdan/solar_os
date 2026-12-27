@@ -1,5 +1,6 @@
 /* Exercise the real installer and ZIP reader against a local HTTP fixture. */
 #define main zoo_fixture_main
+#include "vm_region_guard.h"
 #include "zoo_test.c"
 #undef main
 #include <dirent.h>
@@ -366,6 +367,7 @@ int main(int argc, char **argv)
     test_portable_catalog();
     test_zip_reader();
     test_zip_writer();
-    assert(!allocations);
+    /* Only the catalog stays, in its swap region, for as long as the system runs. */
+    assert(!allocations && vm_region_guard_live == 1);
     return 0;
 }

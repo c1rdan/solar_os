@@ -331,3 +331,93 @@ retain them for DMA buffers, device-facing staging buffers, and display
 framebuffers, with a short comment explaining the required capability. For
 example, SD sector and SPI line buffers require internal DMA memory, while
 optional display shadow frames can explicitly prefer PSRAM.
+
+## Swap regions
+
+Builds with the `virtual_memory` group (the `full_with_swap` flavor) can move
+PSRAM contents to a swap device: a second SPI PSRAM chip, or a file on the SD
+card. The ESP32-S3 cannot do this behind a program's back, because PSRAM
+accesses do not raise a recoverable fault. Swap is therefore cooperative. It
+only moves memory that was allocated as a *swap region*, and only while nobody
+is using that region.
+
+A region (`solar_os_memory_vm.h`) keeps its address for life. Its owner calls
+`solar_os_vm_region_enter()` before touching it and `solar_os_vm_region_leave()`
+afterwards. Under memory pressure the least recently used idle region is
+written to the device and its PSRAM is freed. The next enter brings it back.
+Touching a region that is out crashes the system, so the rules are:
+
+- Enter before taking a mutex, and never hold a lock across an enter that a
+  memory reclaimer might need. An enter can wait and can run a pressure pass.
+- Wait with a limit where the caller can report `ESP_ERR_NO_MEM`.
+- Keep what is polled (counters, status, "is there anything new") outside the
+  region. Otherwise polling keeps the region in PSRAM.
+- Nothing else may use the memory after the last leave: no other task, driver,
+  DMA transfer or memory reclaimer.
+- An entered region can be passed to files, sockets and drivers like any other
+  PSRAM. `solar_os_memory.c` makes ESP-IDF's `esp_ptr_external_ram()` recognise
+  regions, so that drivers do not start a DMA transfer they cannot do from
+  PSRAM.
+- Regions come in 64 KB pages. Small objects belong in a heap or in ordinary
+  memory.
+
+An SD card can be pulled, and its contents with it. A region goes to the card
+only if its owner passed a callback that copes with the loss. All others stay
+in PSRAM when the card is the swap device.
+
+Code rarely needs regions directly. There are three ways to use them:
+
+| Use | For | Interface |
+| --- | --- | --- |
+| Buffer | One large, long-lived table | `solar_os_vm_buffer.h` |
+| Heap | Many allocations that are idle together | `solar_os_vm_heap.h` |
+| Application memory | Memory of an app that can be suspended | `solar_os_app_memory.h` |
+
+Each falls back to ordinary memory without swap, so callers need no second path.
+A buffer may be created before the swap device attaches. A heap uses ordinary
+memory until the device is there. Services that need much PSRAM at boot start
+after the board's devices, so that swap can make room for them.
+`solar_os_memory_free()` and `solar_os_memory_realloc()` accept heap and
+application memory.
+
+### Suspended applications
+
+The app lifecycle in `src/solar_os.c` enters an app's memory before each
+callback and leaves it after the suspend callback. If there is no room to bring
+the memory back, the app stays suspended and its events are dropped. The first
+event after there is room resumes it. Closing it is retried in the same way.
+
+Resumable native apps get this without any change. Their `memory` service
+allocates from the app's memory, and so do their video frame buffers. The
+kernel pins an app's memory until it closes if the app asks for a service that
+could keep a pointer to it: anything except `foreground`, `memory`, `libc`,
+`time`, `system`, `fs` and `gfx`. The cache reclaimer of a swappable app is not
+called, because swap moves the caches too and brings them back.
+
+Built-in apps opt in one buffer at a time, by allocating it with
+`solar_os_app_memory_alloc()`. This is only for apps with a `state_slot`, which
+run once at a time.
+
+### What can be swapped, and what cannot
+
+| Swappable | While |
+| --- | --- |
+| Message history cache and outbox | No message operation runs |
+| Events and commands of each chat gateway | No gateway operation runs |
+| Python and Lua heaps | The prompt waits for input |
+| Manual index, Playground catalog | Nobody reads them |
+| Memory and frame buffers of resumable native apps | Suspended |
+| Documents and images in `edit`, `writer`, `reader`, `sketch`, `view` | Suspended |
+| Saved screen of a suspended graphics session | Suspended |
+
+| Always in memory | Because |
+| --- | --- |
+| Internal RAM | Swap frees PSRAM only |
+| Executable images of native apps and libraries | Code can run or be called at any time |
+| Task stacks, queues, driver and DMA buffers | Used outside any enter and leave |
+| Display and layout buffers, terminal scrollback, log | Written all the time |
+| Movable `memory` service buffers | They have their own pinning rules |
+| Buffers of apps with a worker task (`web`, players, `photo`) | The worker runs while the app is suspended |
+| Small tables and app state structures | They would waste most of a 64 KB page |
+
+`mem swap` lists every region with its owner, state and swap times.

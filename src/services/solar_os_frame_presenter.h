@@ -6,6 +6,7 @@
 
 #include "esp_err.h"
 #include "solar_os_native_display_lease_abi.h"
+#include "solar_os_native_application_lifecycle_abi.h"
 #include "solar_os_gfx.h"
 
 typedef struct solar_os_frame_presenter solar_os_frame_presenter_t;
@@ -17,6 +18,14 @@ typedef struct {
     esp_err_t last_error;
 } solar_os_frame_presenter_stats_t;
 
+/* Like solar_os_frame_presenter_init(), with the frame buffers in app's memory
+ * (solar_os_app_memory.h, app is a solar_os_app_t). The app must suspend the
+ * presenter when it is suspended itself. app may be NULL. */
+esp_err_t solar_os_frame_presenter_init_for_app(
+    solar_os_frame_presenter_t **presenter,
+    solar_os_gfx_t *gfx,
+    const solar_os_frame_presenter_options_v1_t *config,
+    const solar_os_application_lifecycle_api_v1_t *app);
 esp_err_t solar_os_frame_presenter_init(
     solar_os_frame_presenter_t **presenter, solar_os_gfx_t *gfx,
     const solar_os_frame_presenter_options_v1_t *config);

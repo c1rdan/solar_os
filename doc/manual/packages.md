@@ -139,11 +139,10 @@ applications and drivers.
 classic ESP32 targets, including boards with 4 MiB flash.
 `writerdeck` is the compact profile used by e-paper boards with smaller
 application partitions.
-`picocalc` is the default for the Clockwork PicoCalc with an ESP32-S3-Pico,
-whose module maps only 2 MB of PSRAM. It is the `full` selection without chat,
-the chat gateway and server, IRC, SC2 and MeshCore, whose message stores
-reserve about 800 KB of PSRAM at boot, and without drivers for hardware the
-PicoCalc does not have.
+`full_with_swap` is the default for the Clockwork PicoCalc with an
+ESP32-S3-Pico, whose module maps only 2 MB of PSRAM. It is the `full` selection
+plus swap, which moves memory that no one is using to a second PSRAM chip or
+the SD card. It leaves out drivers for hardware the PicoCalc does not have.
 
 `classic` includes Python, Playground, Editor, Pager, and every eligible core
 service. Its smaller selection leaves space for required board drivers and the

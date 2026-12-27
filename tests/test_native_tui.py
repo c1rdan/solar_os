@@ -16,7 +16,7 @@ class NativeTuiTest(unittest.TestCase):
         sources += [ROOT / 'src/services' / name for name in ('solar_os_display_geometry.c',
             'solar_os_terminal_geometry.c', 'solar_os_terminal_preferences.c',
             'solar_os_terminal.c', 'solar_os_tui.c', 'solar_os_tui_widgets.c', 'solar_os_native_tui.c')]
-        sources += [ROOT / 'src/services/solar_os_native_handles.c', ROOT / 'src/solar_os.c', ROOT / 'src/shell/solar_os_shell_io.c']
+        sources += [ROOT / 'src/services/solar_os_native_handles.c', ROOT / 'src/solar_os.c', ROOT / 'tests/host/app_memory_absent.c', ROOT / 'src/shell/solar_os_shell_io.c']
         sources += [ROOT / 'tests/host/application_delay.c']
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)

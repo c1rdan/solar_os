@@ -7,6 +7,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_gfx_internal.h"
 #include "solar_os_log.h"
 #include "solar_os_memory.h"
@@ -18,6 +19,11 @@
 #include "solar_os_shutdown.h"
 
 static const char *TAG = "solar_os";
+
+/* How long resuming or stopping an application waits for its memory to come
+ * back from swap. Bringing in 1 MB takes about a third of a second; longer
+ * waits mean that other programs hold the PSRAM. */
+#define APP_MEMORY_WAIT_MS 3000U
 
 static _Thread_local solar_os_application_scope_t application_scope;
 
@@ -77,6 +83,7 @@ static bool app_release_state(const solar_os_app_t *app, solar_os_context_t *ctx
         solar_os_memory_free(*app->state_slot);
         *app->state_slot = NULL;
     }
+    solar_os_app_memory_release(app);
     solar_os_application_scope_leave(&scope);
     return true;
 }
@@ -170,6 +177,12 @@ bool solar_os_app_stop_checked(const solar_os_app_t *app, solar_os_context_t *ct
         return true;
     }
     if (ctx != NULL) ctx->app = app;
+    /* The stop callback may save or free what is in swap. The caller retries. */
+    if (!solar_os_app_memory_enter(app, APP_MEMORY_WAIT_MS)) {
+        SOLAR_OS_LOGW(TAG, "%s: no PSRAM to bring it back for stopping",
+                      app->name != NULL ? app->name : "?");
+        return false;
+    }
     solar_os_application_scope_t scope;
     solar_os_application_scope_enter(&scope, app, ctx);
     if (app->stop != NULL) {
@@ -186,6 +199,8 @@ bool solar_os_app_stop_checked(const solar_os_app_t *app, solar_os_context_t *ct
 
 void solar_os_app_stop(const solar_os_app_t *app, solar_os_context_t *ctx)
 {
+    /* Wait here, not in stop_checked: the loop below never calls stop. */
+    while (!solar_os_app_memory_enter(app, APP_MEMORY_WAIT_MS)) vTaskDelay(1);
     if (solar_os_app_stop_checked(app, ctx)) return;
     /* Compatibility callers need completed teardown. Cooperative hosts use
      * stop_checked and retain their session for retry instead. Invoke stop
@@ -198,9 +213,10 @@ void solar_os_app_stop(const solar_os_app_t *app, solar_os_context_t *ctx)
 bool solar_os_app_event(const solar_os_app_t *app, solar_os_context_t *ctx,
     const solar_os_event_t *event)
 {
-    if (!app || !app->event) return false;
+    if (!app || !app->event || !solar_os_app_memory_enter(app, 0)) return false;
     solar_os_application_scope_t scope;
     solar_os_application_scope_enter(&scope, app, ctx);
+    if (solar_os_app_memory_take_missed_resume(app) && app->resume) app->resume(ctx);
     const bool handled = app->event(ctx, event);
     solar_os_application_scope_leave(&scope);
     return handled;
@@ -208,16 +224,31 @@ bool solar_os_app_event(const solar_os_app_t *app, solar_os_context_t *ctx,
 
 void solar_os_app_suspend(const solar_os_app_t *app, solar_os_context_t *ctx)
 {
-    if (!app || !app->suspend) return;
-    solar_os_application_scope_t scope;
-    solar_os_application_scope_enter(&scope, app, ctx);
-    app->suspend(ctx);
-    solar_os_application_scope_leave(&scope);
+    if (!app) return;
+    /* Its memory never came back since the last suspend, so it has not run. */
+    if (!solar_os_app_memory_entered(app)) {
+        (void)solar_os_app_memory_take_missed_resume(app);
+        return;
+    }
+    if (app->suspend) {
+        solar_os_application_scope_t scope;
+        solar_os_application_scope_enter(&scope, app, ctx);
+        app->suspend(ctx);
+        solar_os_application_scope_leave(&scope);
+    }
+    solar_os_app_memory_leave(app);
 }
 
 void solar_os_app_resume(const solar_os_app_t *app, solar_os_context_t *ctx)
 {
     if (!app || !app->resume) return;
+    if (!solar_os_app_memory_enter(app, APP_MEMORY_WAIT_MS)) {
+        /* The next event resumes it, once there is room. */
+        SOLAR_OS_LOGW(TAG, "%s: no PSRAM to resume; close another program",
+                      app->name != NULL ? app->name : "?");
+        solar_os_app_memory_miss_resume(app);
+        return;
+    }
     solar_os_application_scope_t scope;
     solar_os_application_scope_enter(&scope, app, ctx);
     app->resume(ctx);
@@ -228,10 +259,14 @@ void solar_os_app_title(const solar_os_app_t *app, solar_os_context_t *ctx,
     char *buffer, size_t size)
 {
     if (!app || !app->title) return;
+    /* A suspended application can be asked for its title, and stays suspended. */
+    const bool suspended = !solar_os_app_memory_entered(app);
+    if (!solar_os_app_memory_enter(app, 0)) return;
     solar_os_application_scope_t scope;
     solar_os_application_scope_enter(&scope, app, ctx);
     app->title(ctx, buffer, size);
     solar_os_application_scope_leave(&scope);
+    if (suspended) solar_os_app_memory_leave(app);
 }
 
 void solar_os_context_init(solar_os_context_t *ctx,

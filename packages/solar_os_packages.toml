@@ -1142,6 +1142,7 @@ sources = [
   "services/solar_os_log.c",
   "services/solar_os_manual.c",
   "services/solar_os_memory.c",
+  "services/solar_os_app_memory.c",
   "services/solar_os_native_handles.c",
   "services/solar_os_memory_arena.c",
   "services/solar_os_paged_array.c",
@@ -1245,6 +1246,7 @@ sources = [
   "services/solar_os_native_dsp.c",
   "services/solar_os_native_storage.c",
   "services/solar_os_native_media.c",
+  "services/solar_os_native_app_memory.c",
   "services/solar_os_native_emotion.c",
   "services/solar_os_native_jet.c",
   "services/solar_os_native_mpeg.c",
@@ -2968,6 +2970,7 @@ sources = [
   "services/solar_os_memory_vm_esp32s3.c",
   "services/solar_os_memory_vm_mmu.c",
   "services/solar_os_memory_vm_setting.c",
+  "services/solar_os_vm_heap.c",
 ]
 requires = ["esp_mm", "hal", "esp_timer", "nvs_flash"]
 

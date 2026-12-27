@@ -166,10 +166,10 @@ name = "storage0"
 bindings = { clk = 1, cmd = 2, d0 = 42, cd = 6 }
 
 # The 8 MB ESP-PSRAM64H on the mainboard is not memory mapped. It runs in quad
-# mode on SPI3. With the vm_swap_psram flavor group (the picocalc flavor) it is
-# swap for swap regions; otherwise it is formatted as a RAM disk at /psram on
-# every boot. 32 MHz leaves margin: the whole chip verified error-free at
-# 40 MHz, the limit.
+# mode on SPI3. With the vm_swap_psram flavor group (the full_with_swap flavor)
+# it is swap for swap regions; otherwise it is formatted as a RAM disk at
+# /psram on every boot. 32 MHz leaves margin: the whole chip verified
+# error-free at 40 MHz, the limit.
 [[devices]]
 driver = "psram-disk"
 name = "psram0"

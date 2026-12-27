@@ -5,6 +5,7 @@
 #include <string.h>
 
 #ifndef SOLAR_OS_WRITER_HOST_TEST
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #endif
 
@@ -13,7 +14,7 @@ static void *writer_alloc(size_t size)
 #ifdef SOLAR_OS_WRITER_HOST_TEST
     return malloc(size);
 #else
-    return solar_os_memory_alloc(size,
+    return solar_os_app_memory_alloc(solar_os_application_descriptor(), size,
                                  SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
                                  "writer.buffer");
 #endif

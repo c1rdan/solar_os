@@ -10,6 +10,7 @@
 
 #include "solar_os_html.h"
 #include "solar_os_log.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_storage.h"
 #include "solar_os_xml.h"
@@ -58,10 +59,11 @@ struct solar_os_epub_book {
 
 static void *epub_calloc(size_t count, size_t size)
 {
-    return solar_os_memory_calloc(count,
-                                  size,
-                                  SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
-                                  "epub");
+    return solar_os_app_memory_calloc(solar_os_application_descriptor(),
+                                      count,
+                                      size,
+                                      SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
+                                      "epub");
 }
 
 static void epub_free(void *ptr)

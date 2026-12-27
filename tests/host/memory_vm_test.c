@@ -16,6 +16,7 @@
 
 #include "solar_os_memory_vm.h"
 #include "solar_os_memory_vm_platform.h"
+#include "solar_os_vm_buffer.h"
 
 #define PAGE SOLAR_OS_VM_PAGE_SIZE
 #define PHYS_PAGES 16U
@@ -344,7 +345,45 @@ static void test_limits(void)
     solar_os_vm_region_destroy(NULL);
 }
 
-int main(void)
+#ifndef MEMORY_VM_TEST_OWN_ALLOCATOR /* vm_heap_test.c includes this file and has its own. */
+void *solar_os_memory_calloc(size_t count, size_t size, solar_os_memory_class_t memory_class,
+                             const char *tag)
+{
+    (void)memory_class;
+    (void)tag;
+    return calloc(count, size);
+}
+
+void solar_os_memory_free(void *pointer)
+{
+    free(pointer);
+}
+#endif
+
+/* `mem swap use` and board detection can attach the device later. */
+static void test_buffer_made_before_the_device(void)
+{
+    solar_os_vm_region_t *region;
+    unsigned char *buffer = solar_os_vm_buffer_create(2 * PAGE, "messages", &region);
+    assert(buffer && region && solar_os_vm_region_base(region) == buffer);
+    assert(solar_os_vm_region_enter(region, 0));
+    assert(buffer[0] == 0 && buffer[2 * PAGE - 1] == 0);
+    fill(region, 2 * PAGE, 0x77);
+    solar_os_vm_region_leave(region);
+    attach(4);
+    assert(solar_os_vm_swap_out_idle(SIZE_MAX) == 2 * PAGE && phys_in_use == 0);
+    assert(solar_os_vm_region_enter(region, 0) && intact(region, 2 * PAGE, 0x77));
+    solar_os_vm_region_leave(region);
+    solar_os_vm_buffer_destroy(buffer, region);
+    assert(phys_in_use == 0 && solar_os_vm_swap_detach(false) == ESP_OK);
+
+    /* A small buffer is ordinary memory. */
+    buffer = solar_os_vm_buffer_create(SOLAR_OS_VM_BUFFER_MIN - 1U, "small", &region);
+    assert(buffer && !region && phys_in_use == 0);
+    solar_os_vm_buffer_destroy(buffer, region);
+}
+
+static void setup_core(void)
 {
     phys_fd = memfd_create("physical", 0);
     assert(phys_fd >= 0 && ftruncate(phys_fd, (off_t)PHYS_PAGES * PAGE) == 0);
@@ -356,13 +395,18 @@ int main(void)
     assert(!solar_os_vm_region_create(PAGE, "early", NULL, NULL));
     assert(solar_os_vm_swap_attach(NULL) == ESP_ERR_NOT_SUPPORTED);
     assert(solar_os_vm_core_init(&platform, (uintptr_t)window, WINDOW_PAGES));
+}
 
+int main(void)
+{
+    setup_core();
     test_limits();
     test_round_trip_keeps_address_and_data();
     test_enter_during_swap_out_keeps_region();
     test_lru_and_slot_limits();
     test_pressure_moves_idle_regions();
     test_read_failure_and_detach();
+    test_buffer_made_before_the_device();
     (void)reads;
     (void)writes;
     free(swap_storage);

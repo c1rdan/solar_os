@@ -204,6 +204,12 @@ bool solar_os_vm_contains(const void *pointer)
         address - vm.window_base < vm.window_pages * SOLAR_OS_VM_PAGE_SIZE;
 }
 
+void solar_os_vm_window(uintptr_t *start, size_t *bytes)
+{
+    *start = vm.window_base;
+    *bytes = vm.window_pages * SOLAR_OS_VM_PAGE_SIZE;
+}
+
 /* Region state SWAPPING_IN, owned by the caller. */
 static bool swap_in(solar_os_vm_region_t *region)
 {
@@ -341,12 +347,27 @@ static size_t swap_out(solar_os_vm_region_t *region)
     return region->pages * SOLAR_OS_VM_PAGE_SIZE;
 }
 
+/* Lock held. */
+static bool may_swap_out(const solar_os_vm_region_t *region)
+{
+    return vm.device_attached && !vm.detaching && region->state == SOLAR_OS_VM_RESIDENT &&
+        !region->enters && region->pages <= vm.slots_free && (region->lost || !vm.device.removable);
+}
+
+bool solar_os_vm_swap_ready(void)
+{
+    if (!vm.platform) return false;
+    lock();
+    const bool ready = vm.device_attached && !vm.detaching && !vm.device.removable;
+    unlock();
+    return ready;
+}
+
 size_t solar_os_vm_region_swap_out(solar_os_vm_region_t *region)
 {
     if (!vm.platform || !region) return 0;
     lock();
-    if (!vm.device_attached || vm.detaching || region->state != SOLAR_OS_VM_RESIDENT || region->enters ||
-        region->pages > vm.slots_free) {
+    if (!may_swap_out(region)) {
         unlock();
         return 0;
     }
@@ -365,12 +386,9 @@ size_t solar_os_vm_swap_out_idle(size_t want_bytes)
         lock();
         solar_os_vm_region_t *victim = NULL;
         size_t regions = 0;
-        if (vm.device_attached && !vm.detaching) {
-            for (solar_os_vm_region_t *r = vm.regions; r; r = r->next) {
-                regions++;
-                if (r->state == SOLAR_OS_VM_RESIDENT && !r->enters && r->pages <= vm.slots_free &&
-                    (!victim || r->last_used_us < victim->last_used_us)) victim = r;
-            }
+        for (solar_os_vm_region_t *r = vm.regions; r; r = r->next) {
+            regions++;
+            if (may_swap_out(r) && (!victim || r->last_used_us < victim->last_used_us)) victim = r;
         }
         if (!victim || attempts++ > regions) {
             unlock();

@@ -12,6 +12,7 @@
 #include "solar_os_ble_keyboard.h"
 #include "solar_os_board_caps.h"
 #include "solar_os_clipboard.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_native_client_ui_utf8.h"
 #include "solar_os_storage.h"
@@ -1385,7 +1386,7 @@ static esp_err_t edit_start(solar_os_context_t *ctx)
     editor.capacity = has_psram ?
         EDITOR_PSRAM_BUFFER_CAPACITY :
         EDITOR_INTERNAL_BUFFER_CAPACITY;
-    editor.buffer = solar_os_memory_alloc(editor.capacity,
+    editor.buffer = solar_os_app_memory_alloc(solar_os_application_descriptor(), editor.capacity,
                                            has_psram ?
                                                SOLAR_OS_MEMORY_EXTERNAL_REQUIRED :
                                                SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,

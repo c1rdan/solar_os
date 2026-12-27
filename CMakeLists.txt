@@ -64,5 +64,7 @@ target_link_options(${solar_os_elf} PRIVATE
     "-Wl,--wrap=heap_caps_malloc" "-Wl,--wrap=heap_caps_calloc"
     "-Wl,--wrap=heap_caps_aligned_alloc" "-Wl,--wrap=heap_caps_aligned_calloc"
     "-Wl,--wrap=heap_caps_realloc" "-Wl,--wrap=heap_caps_get_allocated_size"
-    "-Wl,--wrap=heap_caps_malloc_default" "-Wl,--wrap=heap_caps_realloc_default")
+    "-Wl,--wrap=heap_caps_malloc_default" "-Wl,--wrap=heap_caps_realloc_default"
+    # ESP-IDF drivers ask this to learn that a buffer is in PSRAM. Swap regions are.
+    "-Wl,--wrap=esp_psram_check_ptr_addr")
 include(patches/nimble/overlay.cmake)

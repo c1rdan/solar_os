@@ -17,7 +17,7 @@ so the target builds with `CONFIG_SPIRAM_MODE_QUAD`. An octal configuration
 would claim GPIO33-37, which carry the LCD signals, and a PSRAM mode mismatch
 aborts the boot. The PicoCalc mainboard also carries an 8 MB SPI PSRAM; it is
 not memory mapped on an ESP32-S3 and is not counted in `psram_bytes`, but in
-the `picocalc` flavor it is swap for the module's 2 MB (see below).
+the `full_with_swap` flavor it is swap for the module's 2 MB (see below).
 
 Flash and use the console through the **Waveshare module's own USB-C port**.
 The PicoCalc's USB-C port cannot put the ESP32-S3 into its bootloader, and the
@@ -139,15 +139,21 @@ Current state (staged bring-up):
   card pulled mid-write can lose data.
 - Swap: the mainboard's 8 MB ESP-PSRAM64H (`psram0`) runs in quad SPI mode on
   SPI3 at 32 MHz, about 3 MB/s each way. The ESP32-S3 cannot map a second
-  PSRAM chip, so in the `picocalc` flavor the chip is swap for *swap regions*:
+  PSRAM chip, so in the `full_with_swap` flavor the chip is swap for *swap regions*:
   memory whose address never changes while its contents move between the
-  module's PSRAM and the chip. The Python heap and the manual index live in
-  swap regions. When PSRAM runs short, a region no one is using (a Python
-  session waiting at its prompt or in `time.sleep()`, or the manual index while
-  no one reads it) is copied to the chip and its PSRAM is freed; it comes back,
-  at the same address, when it is used again. `mem swap` shows the regions and the device, and
-  `mem swap use` can move swap to the SD card or turn it off. Swap is cleared
-  at every reset.
+  module's PSRAM and the chip. When PSRAM runs short, a region no one is using
+  is copied to the chip and its PSRAM is freed; it comes back, at the same
+  address, when it is used again. Swap regions hold the memory of suspended
+  native apps, the documents and images of suspended editors and viewers,
+  Python and Lua sessions waiting at their prompt, the message history, the
+  chat gateways, the manual index and the Playground catalog. A suspended
+  program can take a moment to come back: moving 1 MB takes about a third of a
+  second each way. If other programs hold all of the PSRAM, it stays suspended
+  until one of them is closed or suspended. `mem swap` shows the regions and
+  the device, and `mem swap use` can move swap to the SD card or turn it off.
+  A card can be pulled out, so only the Python session and the manual index go
+  to the SD card; everything else then stays in PSRAM. Swap is cleared at every
+  reset.
   In other flavors, and when `mem swap use` turns PSRAM swap off, the chip is a
   FAT RAM disk at `/psram` instead, formatted on every boot, so its contents
   are lost at every reset and power-off. Either way, at boot the driver checks
@@ -177,16 +183,13 @@ Current state (staged bring-up):
   this module only GP28 (GPIO9) on J703 and UART0 (GPIO11/GPIO12) on J702 are
   free.
 
-The target defaults to its own `picocalc` flavor, because the module maps only
-2 MB of PSRAM. It is the `full` selection without chat, the chat gateway and
-server, IRC, SC2 and MeshCore, whose message stores reserve about 800 KB of
-PSRAM at boot, and without drivers for hardware the PicoCalc does not have,
-including the header add-ons (servo, motor, encoder, 1-Wire, GPIO keys, I2S
-audio). It leaves about 108 KB of internal RAM and 1.4 MB of PSRAM free after
-boot, enough for Python's 512 KB heap. Under `SOLAR_OS_FLAVOR=full` only about
-550 KB of PSRAM stays free and Python cannot start. `help update` also needs
-the `picocalc` flavor, for its 512 KB catalog download buffer. A downloaded
-manual then keeps its page index, about 270 KB, in PSRAM.
+The target defaults to the `full_with_swap` flavor. It has all the software of
+`full`, plus swap, because the module maps only 2 MB of PSRAM. It leaves out
+the drivers for hardware the PicoCalc does not have, including the header
+add-ons (servo, motor, encoder, 1-Wire, GPIO keys, I2S audio), and the programs
+that need such hardware. Under `SOLAR_OS_FLAVOR=full` there is no swap: too
+little PSRAM stays free for Python's 512 KB heap or for the 512 KB download
+buffer of `help update`.
 
 ```sh
 pio run -e picocalc_esp32_s3_pico
@@ -195,10 +198,10 @@ pio run -e picocalc_esp32_s3_pico
 ## Quick reference
 
 Build with `pio run -e picocalc_esp32_s3_pico`; the default flavor is
-`picocalc`. Keep the PicoCalc power switch on: the mainboard's keyboard,
+`full_with_swap`. Keep the PicoCalc power switch on: the mainboard's keyboard,
 battery and backlight controller, its PSRAM, and the SD slot are powered only
 then. The SD card (`storage0`) mounts at `/sdcard` and hot-plugs. In the
-`picocalc` flavor the mainboard PSRAM (`psram0`) is swap: `mem swap` shows the
+`full_with_swap` flavor the mainboard PSRAM (`psram0`) is swap: `mem swap` shows the
 device and the swap regions, `mem swap test` checks it, and
 `mem swap use auto|psram|sd [MB]|off` chooses the device. In other flavors the
 chip is a RAM disk at `/psram`, cleared at every boot.

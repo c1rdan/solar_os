@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_display.h"
 #include "solar_os_log.h"
 #include "solar_os_memory.h"
@@ -18,6 +19,8 @@
 #define FRAME_PRESENTER_HPM_HZ_TENTHS 255U
 
 struct solar_os_frame_presenter {
+    /* Owner of the frame buffers, or NULL for ordinary memory. */
+    const solar_os_application_lifecycle_api_v1_t *app;
     solar_os_gfx_t *gfx;
     solar_os_frame_presenter_options_v1_t config;
     solar_os_display_target_t target;
@@ -525,8 +528,8 @@ static esp_err_t frame_prepare_mono_output(
         (uint16_t)((presenter->output_width + 7U) / 8U);
     const size_t size = (size_t)stride * presenter->output_height;
     if (size != presenter->mono_size) {
-        uint8_t *mono = solar_os_memory_realloc(
-            presenter->mono, size, SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
+        uint8_t *mono = solar_os_app_memory_realloc(
+            presenter->app, presenter->mono, size, SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
             "frame.mono");
         if (mono == NULL) {
             return ESP_ERR_NO_MEM;
@@ -580,6 +583,14 @@ esp_err_t solar_os_frame_presenter_init(
     solar_os_frame_presenter_t **out, solar_os_gfx_t *gfx,
     const solar_os_frame_presenter_options_v1_t *config)
 {
+    return solar_os_frame_presenter_init_for_app(out, gfx, config, NULL);
+}
+
+esp_err_t solar_os_frame_presenter_init_for_app(
+    solar_os_frame_presenter_t **out, solar_os_gfx_t *gfx,
+    const solar_os_frame_presenter_options_v1_t *config,
+    const solar_os_application_lifecycle_api_v1_t *app)
+{
     if (out == NULL || *out != NULL || config == NULL || gfx == NULL ||
         config->width == 0U || config->height == 0U ||
         frame_minimum_stride(config->format, config->width) == 0U ||
@@ -596,6 +607,7 @@ esp_err_t solar_os_frame_presenter_init(
     if (presenter == NULL) {
         return ESP_ERR_NO_MEM;
     }
+    presenter->app = app;
     presenter->gfx = gfx;
     presenter->config = *config;
     if (!solar_os_gfx_display_target_name(gfx, presenter->target_name,
@@ -640,11 +652,11 @@ esp_err_t solar_os_frame_presenter_init(
                   (unsigned)presenter->present_fps,
                   presenter->mono_fallback ? "mono" : "direct");
     presenter->source_size = (size_t)config->height * config->stride;
-    presenter->presenting = solar_os_memory_alloc(
-        presenter->source_size, SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
+    presenter->presenting = solar_os_app_memory_alloc(
+        app, presenter->source_size, SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
         "frame.active");
-    presenter->queued = solar_os_memory_alloc(
-        presenter->source_size, SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
+    presenter->queued = solar_os_app_memory_alloc(
+        app, presenter->source_size, SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
         "frame.queued");
     const esp_err_t mono_err = frame_prepare_mono_output(presenter);
     if (presenter->presenting == NULL || presenter->queued == NULL ||
@@ -805,7 +817,7 @@ esp_err_t solar_os_frame_presenter_acquire(solar_os_frame_presenter_t *presenter
     esp_err_t result = ESP_ERR_INVALID_STATE;
     if (!presenter->stop_requested && !presenter->writing_acquired) {
         if (!presenter->writing)
-            presenter->writing = solar_os_memory_alloc(presenter->source_size,
+            presenter->writing = solar_os_app_memory_alloc(presenter->app, presenter->source_size,
                 SOLAR_OS_MEMORY_EXTERNAL_PREFERRED, "frame.writing");
         result = presenter->writing ? ESP_OK : ESP_ERR_NO_MEM;
         if (result == ESP_OK) {

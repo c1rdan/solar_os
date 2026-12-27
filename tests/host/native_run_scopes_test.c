@@ -38,6 +38,7 @@ typedef struct {
     void *service_user;
     void (*cleanup)(void *);
     const solar_os_native_app_manifest_v2_t *expected_manifest;
+    const void *(*override_service)(const char *, uint32_t, uint32_t, void *);
 } solar_os_native_run_options_t;
 typedef struct { solar_os_native_elf_info_t elf; } solar_os_native_run_result_t;
 typedef struct { int type; size_t size_bytes; } solar_os_storage_metadata_t;
@@ -110,7 +111,7 @@ static void *interleaved(void *arg) {
     assert(solar_os_native_run_service_user() == NULL);
     assert(native_write_utf8("x", 1U) == ESP_ERR_INVALID_ARG);
     current_task = &inner;
-    const solar_os_native_run_options_t opts = {write_output, &inner, service, &inner, cleanup, NULL};
+    const solar_os_native_run_options_t opts = {write_output, &inner, service, &inner, cleanup, NULL, NULL};
     assert(solar_os_native_run("inner", 1, argv, &opts, NULL, NULL, 0) == ESP_OK);
     assert(active_images == 1 && solar_os_native_run_service_user() == NULL);
     return NULL;
@@ -137,7 +138,7 @@ static int esp_elf_request(esp_elf_t *elf, int unused, int argc, char **argv) {
         assert(!pthread_create(&thread, NULL, interleaved, argv));
         assert(!pthread_join(thread, NULL));
         assert(native_run_scope_current() == saved);
-        const solar_os_native_run_options_t opts = {write_output, &outer, service, &outer, cleanup, NULL};
+        const solar_os_native_run_options_t opts = {write_output, &outer, service, &outer, cleanup, NULL, NULL};
         assert(solar_os_native_run("nested", 1, argv, &opts, NULL, NULL, 0) == ESP_OK);
         assert(native_run_scope_current() == saved);
         assert(solar_os_native_run_service_user() == &outer);
@@ -183,7 +184,7 @@ int main(void) {
     }
     assert(available == 6 && scoped >= 2);
     char *argv[] = {"app"};
-    solar_os_native_run_options_t opts = {write_output, &outer, service, &outer, cleanup, NULL};
+    solar_os_native_run_options_t opts = {write_output, &outer, service, &outer, cleanup, NULL, NULL};
     assert(solar_os_native_run("outer", 1, argv, &opts, NULL, NULL, 0) == ESP_OK);
     assert(cleanup_count == 3 && !active_images && !allocation_count && !native_run_scope_top);
     assert(!atomic_load(&native_running));

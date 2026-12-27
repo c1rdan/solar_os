@@ -28,7 +28,8 @@
 typedef struct solar_os_vm_region solar_os_vm_region_t;
 
 /* Called when a swapped-out region's contents are gone, because its swap
- * device went away. The region must not be entered again; destroy it. */
+ * device went away. The region must not be entered again; destroy it. A region
+ * without this callback cannot be lost: it never moves to a removable device. */
 typedef void (*solar_os_vm_lost_fn)(solar_os_vm_region_t *region, void *user);
 
 typedef struct {
@@ -37,6 +38,8 @@ typedef struct {
     esp_err_t (*read)(void *context, uint32_t offset, void *data, size_t length);
     esp_err_t (*write)(void *context, uint32_t offset, const void *data, size_t length);
     void *context;
+    /* The device can disappear with swapped memory on it. */
+    bool removable;
 } solar_os_vm_swap_device_t;
 
 typedef enum {
@@ -101,9 +104,14 @@ void *solar_os_vm_region_base(const solar_os_vm_region_t *region);
  * the region is lost. UINT32_MAX waits forever. */
 bool solar_os_vm_region_enter(solar_os_vm_region_t *region, uint32_t wait_ms);
 void solar_os_vm_region_leave(solar_os_vm_region_t *region);
+/* True when regions without a lost callback can be swapped out: a device is
+ * attached and it is not removable. */
+bool solar_os_vm_swap_ready(void);
 /* Never touches the region's memory, so it is safe while swapped out. */
 void solar_os_vm_region_destroy(solar_os_vm_region_t *region);
 bool solar_os_vm_contains(const void *pointer);
+/* The addresses regions are placed in; zero bytes when there are none. */
+void solar_os_vm_window(uintptr_t *start, size_t *bytes);
 
 /* At most one swap device. Detach brings every region back first; with force,
  * regions that cannot come back are lost and their owners told. */
@@ -144,12 +152,14 @@ static inline bool solar_os_vm_region_enter(solar_os_vm_region_t *region, uint32
     return true;
 }
 static inline void solar_os_vm_region_leave(solar_os_vm_region_t *region) { (void)region; }
+static inline bool solar_os_vm_swap_ready(void) { return false; }
 static inline void solar_os_vm_region_destroy(solar_os_vm_region_t *region) { (void)region; }
 static inline bool solar_os_vm_contains(const void *pointer)
 {
     (void)pointer;
     return false;
 }
+static inline void solar_os_vm_window(uintptr_t *start, size_t *bytes) { *start = 0; *bytes = 0; }
 static inline solar_os_vm_swap_choice_t solar_os_vm_swap_choice(uint32_t *sd_mb)
 {
     if (sd_mb) *sd_mb = 0;

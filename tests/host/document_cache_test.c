@@ -19,7 +19,11 @@ static reader_state_t reader;
 static void *reader_state = &reader;
 static solar_os_memory_reclaimer_t *registered;
 static unsigned waits, reader_renders, reader_restores, reader_saves, writer_renders;
-static bool registration_fail, join_pending;
+static bool registration_fail, join_pending, swappable;
+/* Whether swap takes the whole document (solar_os_app_memory.h). */
+static bool cache_test_swappable(const void *app) { assert(!app); return swappable; }
+#define solar_os_app_memory_swappable cache_test_swappable
+#define solar_os_application_descriptor() NULL
 static size_t position = 32, disk_position;
 
 bool solar_os_memory_register_reclaimer(solar_os_memory_reclaimer_t *entry)
@@ -123,6 +127,12 @@ int main(void)
     assert(!registered && !reader.layout_valid); /* Safe eager drop if registry is full. */
     reader_resume(&ctx);
     registration_fail = false;
+    /* The document may be out: nobody may free parts of it from outside. */
+    swappable = true;
+    reader_suspend(&ctx);
+    assert(!registered && reader.layout_valid && reader.layout.line_count);
+    reader_resume(&ctx);
+    swappable = false;
     reader_suspend(&ctx); registered->reclaim(NULL, registered->user);
     reader_stop(&ctx);
     assert(!registered && disk_position == position && !doc_test_memory_used());
