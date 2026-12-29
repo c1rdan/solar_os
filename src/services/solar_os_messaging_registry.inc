@@ -403,7 +403,7 @@ esp_err_t solar_os_messaging_instance_create(const char *class_name, const char 
     if (!fresh) return ESP_ERR_NO_MEM;
 
     xSemaphoreTake(messaging.io_lock, portMAX_DELAY);
-    messaging_tables_lock();
+    messaging_messages_lock();
     uint32_t next = 4;
     bool duplicate = false;
     for (const messaging_provider_node_t *node = messaging.providers; node; node = node->next) {
@@ -423,7 +423,7 @@ esp_err_t solar_os_messaging_instance_create(const char *class_name, const char 
         strlcpy(fresh->status.class_name, class_name, sizeof(fresh->status.class_name));
         messaging.provisioning = fresh;
     }
-    messaging_tables_unlock();
+    messaging_messages_unlock();
     if (error == ESP_OK) {
         error = messaging_profile_write(&fresh->status, config, size);
         messaging_lock();

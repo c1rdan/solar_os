@@ -10,7 +10,8 @@
 
 #define SOLAR_OS_CHAT_STORE_CAPACITY 80
 #define SOLAR_OS_CHAT_MESSAGE_CAPACITY SOLAR_OS_MESSAGING_MESSAGE_CAPACITY
-#define SOLAR_OS_CHAT_OUTBOX_CAPACITY 16
+/* With 15 entries of about 4 KB the table fits one 64 KB page of a swap region. */
+#define SOLAR_OS_CHAT_OUTBOX_CAPACITY 15
 
 typedef enum {
     SOLAR_OS_CHAT_COMMAND_JOIN,

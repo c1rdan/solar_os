@@ -119,24 +119,20 @@ typedef struct {
     messaging_left_rooms_t data;
 } messaging_room_preferences_t;
 
-/* The large tables, together about 340 KB. They can be in swap between uses. */
-typedef struct {
-    messaging_message_slot_t messages[SOLAR_OS_MESSAGING_MESSAGE_CAPACITY];
-    solar_os_messaging_outbound_t outbox[SOLAR_OS_MESSAGING_OUTBOX_CAPACITY];
-} messaging_tables_t;
-
 typedef struct {
     bool initialized;
-    /* Only for use under messaging_history_lock() or messaging_tables_lock(). */
-    messaging_tables_t *tables;
-    solar_os_vm_region_t *tables_region;
     solar_os_messaging_conversation_t *conversations;
     size_t conversation_count;
-    messaging_message_slot_t *messages; /* in tables */
+    /* The two large tables can be in swap between uses. messages[] is only for
+     * use under messaging_history_lock() or messaging_messages_lock(). */
+    messaging_message_slot_t *messages;
+    solar_os_vm_region_t *messages_region;
     size_t message_head;
     size_t message_count;
     size_t message_unread;
-    solar_os_messaging_outbound_t *outbox; /* in tables */
+    /* Only for use under messaging_history_lock() or messaging_outbox_lock(). */
+    solar_os_messaging_outbound_t *outbox;
+    solar_os_vm_region_t *outbox_region;
     size_t outbox_head;
     size_t outbox_count;
     solar_os_messaging_event_t *events;
@@ -191,29 +187,59 @@ static void messaging_unlock(void)
     xSemaphoreGive(messaging.lock);
 }
 
-/* messaging_lock() plus access to messages[] and outbox[]. The tables come in
- * before the mutex is taken, so waiting for them blocks no one else. */
-static void messaging_tables_lock(void)
+/* messaging_lock() plus access to messages[]. In all of these functions a table
+ * comes in before a mutex is taken, so waiting for it blocks no one else. */
+static void messaging_messages_lock(void)
 {
-    (void)solar_os_vm_region_enter(messaging.tables_region, UINT32_MAX);
+    (void)solar_os_vm_region_enter(messaging.messages_region, UINT32_MAX);
     messaging_lock();
 }
 
-static void messaging_tables_unlock(void)
+static void messaging_messages_unlock(void)
 {
     messaging_unlock();
-    solar_os_vm_region_leave(messaging.tables_region);
+    solar_os_vm_region_leave(messaging.messages_region);
 }
 
-/* Every public operation that uses the tables starts with this. It brings them
+/* messaging_lock() plus access to outbox[]. False when it did not come back in
+ * time; the lock is not taken then. */
+static bool messaging_outbox_lock(void)
+{
+    if (!solar_os_vm_region_enter(messaging.outbox_region, MESSAGING_TABLES_WAIT_MS)) return false;
+    messaging_lock();
+    return true;
+}
+
+static void messaging_outbox_unlock(void)
+{
+    messaging_unlock();
+    solar_os_vm_region_leave(messaging.outbox_region);
+}
+
+/* Both tables or neither. Each of them can take wait_ms. */
+static bool messaging_tables_enter(uint32_t wait_ms)
+{
+    if (!solar_os_vm_region_enter(messaging.messages_region, wait_ms)) return false;
+    if (solar_os_vm_region_enter(messaging.outbox_region, wait_ms)) return true;
+    solar_os_vm_region_leave(messaging.messages_region);
+    return false;
+}
+
+static void messaging_tables_leave(void)
+{
+    solar_os_vm_region_leave(messaging.outbox_region);
+    solar_os_vm_region_leave(messaging.messages_region);
+}
+
+/* Every public operation that uses both tables starts with this. It brings them
  * in, with a limit on the wait, and makes them the last thing to be swapped
  * out again; taking the lock afterwards does not wait in practice. */
 static esp_err_t messaging_tables_ready(void)
 {
     const esp_err_t error = solar_os_messaging_init();
     if (error != ESP_OK) return error;
-    if (!solar_os_vm_region_enter(messaging.tables_region, MESSAGING_TABLES_WAIT_MS)) return ESP_ERR_NO_MEM;
-    solar_os_vm_region_leave(messaging.tables_region);
+    if (!messaging_tables_enter(MESSAGING_TABLES_WAIT_MS)) return ESP_ERR_NO_MEM;
+    messaging_tables_leave();
     return ESP_OK;
 }
 
@@ -223,7 +249,7 @@ static esp_err_t messaging_tables_ready(void)
  * mutex is released. Provider callbacks and Inbox calls run outside both locks. */
 static void messaging_history_lock(void)
 {
-    (void)solar_os_vm_region_enter(messaging.tables_region, UINT32_MAX);
+    (void)messaging_tables_enter(UINT32_MAX);
     (void)xSemaphoreTakeRecursive(messaging.history_lock, portMAX_DELAY);
     messaging_lock();
 }
@@ -232,7 +258,7 @@ static void messaging_history_unlock(void)
 {
     messaging_unlock();
     xSemaphoreGiveRecursive(messaging.history_lock);
-    solar_os_vm_region_leave(messaging.tables_region);
+    messaging_tables_leave();
 }
 
 static uint32_t messaging_next_u32(uint32_t *next)
@@ -528,7 +554,7 @@ static void messaging_unlink_all_inbox_projections(void *user)
 
     solar_os_message_key_t keys[SOLAR_OS_MESSAGING_MESSAGE_CAPACITY];
     size_t count = 0;
-    messaging_tables_lock();
+    messaging_messages_lock();
     const size_t oldest = messaging_message_oldest_locked();
     for (size_t i = 0; i < messaging.message_count; i++) {
         messaging_message_slot_t *slot =
@@ -544,7 +570,7 @@ static void messaging_unlink_all_inbox_projections(void *user)
     if (count > 0) {
         messaging_note_generation_locked();
     }
-    messaging_tables_unlock();
+    messaging_messages_unlock();
 
     if (messaging.persistent) {
         for (size_t i = 0; i < count; i++) {
@@ -559,7 +585,7 @@ static void messaging_reconcile_inbox_projections(void)
     uint32_t inbox_ids[SOLAR_OS_MESSAGING_MESSAGE_CAPACITY];
     size_t count = 0;
 
-    messaging_tables_lock();
+    messaging_messages_lock();
     const size_t oldest = messaging_message_oldest_locked();
     for (size_t i = 0; i < messaging.message_count; i++) {
         const solar_os_messaging_message_t *message =
@@ -571,14 +597,14 @@ static void messaging_reconcile_inbox_projections(void)
             count++;
         }
     }
-    messaging_tables_unlock();
+    messaging_messages_unlock();
 
     for (size_t i = 0; i < count; i++) {
         if (solar_os_inbox_matches_source_id(inbox_ids[i], keys[i])) {
             continue;
         }
         bool unlinked = false;
-        messaging_tables_lock();
+        messaging_messages_lock();
         messaging_message_slot_t *slot =
             messaging_find_message_locked(keys[i]);
         if (slot != NULL && slot->message.inbox_id == inbox_ids[i]) {
@@ -587,7 +613,7 @@ static void messaging_reconcile_inbox_projections(void)
             messaging_note_generation_locked();
             unlinked = true;
         }
-        messaging_tables_unlock();
+        messaging_messages_unlock();
         if (unlinked && messaging.persistent) {
             (void)messaging_store_update(keys[i]);
         }
@@ -752,8 +778,14 @@ esp_err_t solar_os_messaging_init(void)
         sizeof(*messaging.conversations),
         SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
         "messages.conversations");
-    messaging.tables = solar_os_vm_buffer_create(sizeof(*messaging.tables), "messages",
-                                                 &messaging.tables_region);
+    messaging.messages = solar_os_vm_buffer_create(
+        SOLAR_OS_MESSAGING_MESSAGE_CAPACITY * sizeof(*messaging.messages),
+        "messages.ring", &messaging.messages_region);
+    _Static_assert(SOLAR_OS_MESSAGING_OUTBOX_CAPACITY * sizeof(*messaging.outbox) <= 64U * 1024U,
+                   "the outbox must fit one page of a swap region");
+    messaging.outbox = solar_os_vm_buffer_create(
+        SOLAR_OS_MESSAGING_OUTBOX_CAPACITY * sizeof(*messaging.outbox),
+        "messages.outbox", &messaging.outbox_region);
     messaging.events = solar_os_memory_calloc(
         SOLAR_OS_MESSAGING_EVENT_CAPACITY,
         sizeof(*messaging.events),
@@ -774,13 +806,14 @@ esp_err_t solar_os_messaging_init(void)
         sizeof(*messaging.navigation), SOLAR_OS_MEMORY_EXTERNAL_REQUIRED, "messages.navigation");
     messaging.room_preferences = solar_os_memory_calloc(1, sizeof(*messaging.room_preferences),
         SOLAR_OS_MEMORY_EXTERNAL_REQUIRED, "messages.rooms");
-    if (messaging.conversations == NULL || messaging.tables == NULL ||
-        messaging.events == NULL ||
+    if (messaging.conversations == NULL || messaging.messages == NULL ||
+        messaging.outbox == NULL || messaging.events == NULL ||
         messaging.record_scratch == NULL || messaging.history_scratch == NULL ||
         messaging.pending_slot == NULL || messaging.history_buckets == NULL || messaging.navigation == NULL ||
         messaging.room_preferences == NULL) {
         solar_os_memory_free(messaging.conversations);
-        solar_os_vm_buffer_destroy(messaging.tables, messaging.tables_region);
+        solar_os_vm_buffer_destroy(messaging.messages, messaging.messages_region);
+        solar_os_vm_buffer_destroy(messaging.outbox, messaging.outbox_region);
         solar_os_memory_free(messaging.events);
         solar_os_memory_free(messaging.record_scratch);
         solar_os_memory_free(messaging.history_scratch);
@@ -794,13 +827,11 @@ esp_err_t solar_os_messaging_init(void)
         memset(&messaging, 0, sizeof(messaging));
         return ESP_ERR_NO_MEM;
     }
-    messaging.messages = messaging.tables->messages;
-    messaging.outbox = messaging.tables->outbox;
-    messaging_tables_lock();
+    messaging_messages_lock();
     for (size_t i = 0; i < SOLAR_OS_MESSAGING_MESSAGE_CAPACITY; i++) {
         messaging.messages[i].disk_index = -1;
     }
-    messaging_tables_unlock();
+    messaging_messages_unlock();
     messaging.next_conversation_id = 1U;
     messaging.next_outbox_id = 1U;
     messaging.next_event_id = 1U;
@@ -837,16 +868,20 @@ esp_err_t solar_os_messaging_get_status(solar_os_messaging_status_t *status)
         return error;
     }
     /* Maintenance is opportunistic: ordinary status queries never wait for a
-     * history writer. Retry attachment when a saved volume mounts late. */
-    if (xSemaphoreTakeRecursive(messaging.history_lock, 0) == pdTRUE) {
-        messaging_lock();
-        if (!messaging.storage_maintenance) {
-            messaging.storage_maintenance = true;
-            if (!messaging.persistent) (void)messaging_history_ensure_locked();
-            messaging.storage_maintenance = false;
+     * history writer. Retry attachment when a saved volume mounts late. It
+     * fills the tables again, so they have to be in memory. */
+    if (!messaging.persistent && solar_os_storage_is_mounted() && messaging_tables_enter(0)) {
+        if (xSemaphoreTakeRecursive(messaging.history_lock, 0) == pdTRUE) {
+            messaging_lock();
+            if (!messaging.storage_maintenance) {
+                messaging.storage_maintenance = true;
+                if (!messaging.persistent) (void)messaging_history_ensure_locked();
+                messaging.storage_maintenance = false;
+            }
+            messaging_unlock();
+            xSemaphoreGiveRecursive(messaging.history_lock);
         }
-        messaging_unlock();
-        xSemaphoreGiveRecursive(messaging.history_lock);
+        messaging_tables_leave();
     }
     messaging_lock();
     memset(status, 0, sizeof(*status));
@@ -1956,10 +1991,9 @@ size_t solar_os_messaging_outbox_snapshot(
     size_t max_requests)
 {
     if ((requests == NULL && max_requests != 0U) ||
-        messaging_tables_ready() != ESP_OK) {
+        solar_os_messaging_init() != ESP_OK || !messaging_outbox_lock()) {
         return 0U;
     }
-    messaging_tables_lock();
     const size_t count = messaging.outbox_count < max_requests ?
         messaging.outbox_count : max_requests;
     const size_t oldest =
@@ -1969,7 +2003,7 @@ size_t solar_os_messaging_outbox_snapshot(
         requests[i] = messaging.outbox[
             (oldest + i) % SOLAR_OS_MESSAGING_OUTBOX_CAPACITY];
     }
-    messaging_tables_unlock();
+    messaging_outbox_unlock();
     return count;
 }
 
@@ -1986,14 +2020,12 @@ esp_err_t solar_os_messaging_outbox_peek(
     }
     messaging_lock();
     messaging_provider_node_t *provider_node = messaging_provider_node_locked(provider);
-    /* Transports poll this. An empty outbox must not bring the tables in. */
+    /* Transports poll this. An empty outbox must not be brought in. */
     const bool nothing = !messaging.outbox_count ||
         (provider_node && (provider_node->status.removed || provider_node->removing));
     messaging_unlock();
     if (nothing) return ESP_ERR_NOT_FOUND;
-    error = messaging_tables_ready();
-    if (error != ESP_OK) return error;
-    messaging_tables_lock();
+    if (!messaging_outbox_lock()) return ESP_ERR_NO_MEM;
     const size_t oldest =
         (messaging.outbox_head + SOLAR_OS_MESSAGING_OUTBOX_CAPACITY -
          messaging.outbox_count) % SOLAR_OS_MESSAGING_OUTBOX_CAPACITY;
@@ -2008,7 +2040,7 @@ esp_err_t solar_os_messaging_outbox_peek(
             break;
         }
     }
-    messaging_tables_unlock();
+    messaging_outbox_unlock();
     return found ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 

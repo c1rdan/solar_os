@@ -153,7 +153,7 @@ static void restart_messages(void)
         messaging_class_node_t *next = messaging.classes->next;
         free(messaging.classes); messaging.classes = next;
     }
-    free(messaging.conversations); solar_os_vm_buffer_destroy(messaging.tables, messaging.tables_region);
+    free(messaging.conversations); solar_os_vm_buffer_destroy(messaging.messages, messaging.messages_region); solar_os_vm_buffer_destroy(messaging.outbox, messaging.outbox_region);
     free(messaging.events); free(messaging.record_scratch);
     free(messaging.history_scratch); free(messaging.pending_slot);
     free(messaging.history_buckets);
@@ -1314,7 +1314,7 @@ static void test_portable_provider(void)
 static void test_tables_in_swap(void)
 {
     restart_messages();
-    assert(solar_os_messaging_init() == ESP_OK && messaging.tables_region);
+    assert(solar_os_messaging_init() == ESP_OK && messaging.messages_region && messaging.outbox_region);
     solar_os_messaging_status_t status;
     solar_os_messaging_event_t event;
     solar_os_messaging_provider_status_t provider;
@@ -1339,6 +1339,14 @@ static void test_tables_in_swap(void)
     assert(solar_os_messaging_clear(SOLAR_OS_MESSAGING_PROVIDER_GATEWAY, NULL) == ESP_ERR_NO_MEM);
     vm_region_guard_full = false;
     assert(solar_os_messaging_message_get(UINT64_MAX, &message) == ESP_ERR_NOT_FOUND);
+
+    /* A volume that becomes readable late: a status query loads the history,
+     * but only when the tables can come in. */
+    messaging.persistent = false;
+    vm_region_guard_full = true;
+    assert(solar_os_messaging_get_status(&status) == ESP_OK && !status.persistent);
+    vm_region_guard_full = false;
+    assert(solar_os_messaging_get_status(&status) == ESP_OK && status.persistent);
 }
 
 int main(void)
