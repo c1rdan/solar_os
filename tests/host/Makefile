@@ -98,6 +98,7 @@ usb_service_vbus_test: usb_service_test.c $(ROOT)/src/services/solar_os_usb.c $(
 		-I$(ROOT)/src/board $(filter %.c,$^) -o $@
 
 TARGETS += can_twai_test
+TARGETS += spi_psram_test psram_disk_test
 TARGETS += doc_memory_test doc_list_test
 TARGETS += paged_array_test
 
@@ -1454,6 +1455,14 @@ cl32_keyboard_test: cl32_keyboard_test.c $(ROOT)/src/services/solar_os_cl32_keyb
 	$(CC) $(CFLAGS) -I. -I$(ROOT)/src/services \
 		cl32_keyboard_test.c $(ROOT)/src/services/solar_os_cl32_keyboard.c -o $@
 
+spi_psram_test: spi_psram_test.c $(ROOT)/src/drivers/spi_psram.c $(ROOT)/src/drivers/spi_psram.h psram_stubs/driver/spi_master.h
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Ipsram_stubs -I. -I$(ROOT)/src -I$(ROOT)/src/services -I$(ROOT)/src/drivers \
+		spi_psram_test.c $(ROOT)/src/drivers/spi_psram.c -o $@
+
+psram_disk_test: psram_disk_test.c $(ROOT)/src/services/solar_os_psram_disk.c $(ROOT)/src/services/solar_os_psram_disk_driver.c $(ROOT)/src/services/solar_os_psram_disk.h $(ROOT)/src/drivers/spi_psram.h
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -include compat.h -Ipsram_stubs -I. -I$(ROOT)/include -I$(ROOT)/src -I$(ROOT)/src/services -I$(ROOT)/src/drivers \
+		psram_disk_test.c -o $@
+
 battery_service_test battery_service_default_test: override CFLAGS += -DSOLAR_OS_PACKAGE_SERVICE_BATTERY=1
 battery_service_test battery_service_default_test: battery_service_test.c $(ROOT)/src/services/solar_os_battery.c $(ROOT)/src/services/solar_os_battery.h $(ROOT)/src/services/solar_os_battery_trend.c $(ROOT)/src/services/solar_os_battery_trend.h nvs.h freertos/FreeRTOS.h
 battery_service_test battery_service_default_test: $(ROOT)/src/services/solar_os_native_device_providers.c $(ROOT)/src/services/solar_os_native_handles.c
@@ -1776,6 +1785,8 @@ test: $(TARGETS)
 	./input_keymap_layout_test
 	./qemu_input_test
 	./cl32_keyboard_test
+	./spi_psram_test
+	./psram_disk_test
 	./battery_service_test
 	./batmon_job_test
 	./camera_service_test

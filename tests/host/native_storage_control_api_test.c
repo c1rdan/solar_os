@@ -12,7 +12,9 @@
 #include "solar_os_disk_image.h"
 #include "solar_os_ramfs.h"
 #include "solar_os_nvs_backup.h"
-typedef struct { uint32_t handle; const void *owner; int fd, io_lock; bool mounted, registered; char mount[32]; } disk_image_t;
+typedef struct { uint32_t handle; const void *owner; int fd, io_lock; bool mounted, registered; char mount[32];
+    const solar_os_disk_image_device_t *device; void *device_context;
+    char name[SOLAR_OS_STORAGE_BLOCK_NAME_MAX]; char type_name[SOLAR_OS_STORAGE_TYPE_NAME_MAX]; } disk_image_t;
 static disk_image_t image;
 static int images_lock;
 static unsigned allocations, reads, mounts;

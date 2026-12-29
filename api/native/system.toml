@@ -2937,15 +2937,23 @@ review = "b1db2d6d248f5f7e397d8c7562080d7073eb3a656039988eea5294aafb0bf5b9"
 
 [internal.solar_os_disk_image_close_owner]
 reason = "The native foreground host closes images owned by its private context before freeing that context."
-review = "55d6e500ece7fd117098acf2a23ef45b2062ec33c979d0d0943daa7440e4efc0"
+review = "9cdeb1700cc992c5c2272b463d993bee2b6039324f5f0c6a6ca8b40dc1cc3f4e"
 
 [internal.solar_os_disk_image_registry_lock]
 reason = "Storage, filesystem and USB service operations serialize registry transitions before exposing a result."
-review = "c574d16367f0e25d8a1dcedf1864cb075f0303e186505639f86fb5df41490da8"
+review = "278327bb2d8894d3d43dff2b78128fadfe315489f7e3fcd31e149c528d28fbe0"
 
 [internal.solar_os_disk_image_registry_unlock]
 reason = "Storage, filesystem and USB service operations release the private disk registry lock after a serialized transition."
-review = "73ebb94f6cdcd38ce4029061d270bf97624825dc60237e817158cceb4f509048"
+review = "4f941725bf91401bddbf977c9d02f45ff4a4f5704aa94f4bd439d6ab2ea5f90e"
+
+[internal.solar_os_disk_image_attach_device]
+reason = "The PSRAM disk service formats and mounts its RAM-backed block device through the disk image registry."
+review = "16dbac5b45476ef85be105a04f42dd09429c350f2bf29ee960f8322738b61c91"
+
+[internal.solar_os_disk_image_detach_device]
+reason = "The PSRAM disk service unmounts its RAM-backed volume before releasing the backing device."
+review = "bc34916c8fa3da2d6f85dd0e9cd59f0dd0d61f9d60912abaf4bcdf2fdafa28eb"
 
 [internal.solar_os_native_controllers_get_service]
 reason = "The root resolver dispatches controller service discovery through this provider. Clients discover controllers from the root table."
