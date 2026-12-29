@@ -35,6 +35,8 @@ typedef struct {
     uint8_t madctl;
     bool st7796;
     bool st7789;
+    /* ST7365P 320x320 panel used by the Clockwork PicoCalc. */
+    bool st7365p;
     bool gc9a01;
     bool ili9488;
     bool invert_color;

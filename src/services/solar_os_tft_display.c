@@ -340,6 +340,7 @@ static esp_err_t attach_tft_locked(const char *name,
                             size_t binding_count,
                             bool st7796,
                             bool st7789,
+                            bool st7365p,
                             bool gc9a01,
                             bool ili9488)
 {
@@ -383,18 +384,19 @@ static esp_err_t attach_tft_locked(const char *name,
         .width = SOLAR_OS_BOARD_DISPLAY_NATIVE_WIDTH,
         .height = SOLAR_OS_BOARD_DISPLAY_NATIVE_HEIGHT,
 #else
-        .width = (st7796 || st7789) ? 320 : 240,
-        .height = st7796 ? 480 : (st7789 ? 240 : 320),
+        .width = st7365p ? 320 : ((st7796 || st7789) ? 320 : 240),
+        .height = st7365p ? 320 : (st7796 ? 480 : (st7789 ? 240 : 320)),
 #endif
 #ifdef SOLAR_OS_BOARD_DISPLAY_MADCTL
         .madctl = SOLAR_OS_BOARD_DISPLAY_MADCTL,
 #else
-        .madctl = (st7796 || st7789) ? 0x60 : 0x88,
+        .madctl = st7365p ? 0x40 : ((st7796 || st7789) ? 0x60 : 0x88),
 #endif
         .col_offset = SOLAR_OS_BOARD_DISPLAY_COL_OFFSET,
         .row_offset = SOLAR_OS_BOARD_DISPLAY_ROW_OFFSET,
         .st7796 = st7796,
         .st7789 = st7789,
+        .st7365p = st7365p,
         .gc9a01 = gc9a01,
         .ili9488 = ili9488,
 #ifdef SOLAR_OS_BOARD_DISPLAY_INVERT_COLOR
@@ -430,19 +432,25 @@ static esp_err_t attach_tft_locked(const char *name,
         config.backlight_pulse_steps = 0;
         config.backlight_step_percent = 0;
     }
-    const char *driver = ili9488 ? "ili9488" :
-        (gc9a01 ? "gc9a01" : (st7796 ? "st7796" : (st7789 ? "st7789" : "ili9341")));
-    const char *controller = ili9488 ? "ILI9488" :
-        (gc9a01 ? "GC9A01" : (st7796 ? "ST7796" : (st7789 ? "ST7789" : "ILI9341")));
-    return install_tft(name, config, driver, controller, ili9488 ? 10 : (st7796 ? 25 : 30),
-                       ili9488 ? options.clock_hz / 24U : 1600000U);
+    const char *driver = ili9488 ? "ili9488" : (gc9a01 ? "gc9a01" : (st7365p ? "st7365p" :
+        (st7796 ? "st7796" : (st7789 ? "st7789" : "ili9341"))));
+    const char *controller = ili9488 ? "ILI9488" : (gc9a01 ? "GC9A01" : (st7365p ? "ST7365P" :
+        (st7796 ? "ST7796" : (st7789 ? "ST7789" : "ILI9341"))));
+    /* The 320x320 ST7365P panel moves 16 bits per pixel over a slower SPI
+     * clock, so budget streams from the clock instead of the fixed TFT
+     * figure: about one pixel per 20 clocks leaves room for command
+     * overhead. */
+    return install_tft(name, config, driver, controller,
+                       ili9488 ? 10 : (st7365p ? 15 : (st7796 ? 25 : 30)),
+                       ili9488 ? options.clock_hz / 24U :
+                       (st7365p ? (uint32_t)(SOLAR_OS_BOARD_DISPLAY_SPI_CLOCK_HZ / 20U) : 1600000U));
 }
 
 static esp_err_t attach_tft(const char *name, const solar_os_expansion_binding_t *bindings,
-    size_t count, bool st7796, bool st7789, bool gc9a01, bool ili9488)
+    size_t count, bool st7796, bool st7789, bool st7365p, bool gc9a01, bool ili9488)
 {
     if (atomic_flag_test_and_set(&tft_operation_running)) return ESP_ERR_INVALID_STATE;
-    esp_err_t err = attach_tft_locked(name, bindings, count, st7796, st7789, gc9a01, ili9488);
+    esp_err_t err = attach_tft_locked(name, bindings, count, st7796, st7789, st7365p, gc9a01, ili9488);
     atomic_flag_clear(&tft_operation_running);
     return err;
 }
@@ -451,33 +459,40 @@ static esp_err_t attach_ili9341(const char *name,
                                 const solar_os_expansion_binding_t *bindings,
                                 size_t binding_count)
 {
-    return attach_tft(name, bindings, binding_count, false, false, false, false);
+    return attach_tft(name, bindings, binding_count, false, false, false, false, false);
 }
 
 static esp_err_t attach_st7796(const char *name,
                                const solar_os_expansion_binding_t *bindings,
                                size_t binding_count)
 {
-    return attach_tft(name, bindings, binding_count, true, false, false, false);
+    return attach_tft(name, bindings, binding_count, true, false, false, false, false);
 }
 
 static esp_err_t attach_st7789(const char *name,
                                const solar_os_expansion_binding_t *bindings,
                                size_t binding_count)
 {
-    return attach_tft(name, bindings, binding_count, false, true, false, false);
+    return attach_tft(name, bindings, binding_count, false, true, false, false, false);
+}
+
+static esp_err_t attach_st7365p(const char *name,
+                                const solar_os_expansion_binding_t *bindings,
+                                size_t binding_count)
+{
+    return attach_tft(name, bindings, binding_count, false, false, true, false, false);
 }
 
 static esp_err_t attach_gc9a01(const char *name,
                                const solar_os_expansion_binding_t *bindings,
                                size_t binding_count)
 {
-    return attach_tft(name, bindings, binding_count, false, false, true, false);
+    return attach_tft(name, bindings, binding_count, false, false, false, true, false);
 }
 
 static esp_err_t attach_ili9488(const char *name, const solar_os_expansion_binding_t *bindings, size_t count)
 {
-    return attach_tft(name, bindings, count, false, false, false, true);
+    return attach_tft(name, bindings, count, false, false, false, false, true);
 }
 
 static esp_err_t detach_locked(const char *name)
@@ -556,6 +571,18 @@ const solar_os_expansion_driver_t solar_os_st7789_expansion_driver = {
     .binding_specs = binding_specs,
     .binding_spec_count = sizeof(binding_specs) / sizeof(binding_specs[0]),
     .attach = attach_st7789,
+    .detach = detach,
+};
+
+const solar_os_expansion_driver_t solar_os_st7365p_expansion_driver = {
+    .name = "st7365p",
+    .category = SOLAR_OS_EXPANSION_CATEGORY_DISPLAY,
+    .summary = "320x320 color TFT (ST7365P)",
+    .required_capabilities = TFT_CAPABILITIES,
+    .early = true,
+    .binding_specs = binding_specs,
+    .binding_spec_count = sizeof(binding_specs) / sizeof(binding_specs[0]),
+    .attach = attach_st7365p,
     .detach = detach,
 };
 
