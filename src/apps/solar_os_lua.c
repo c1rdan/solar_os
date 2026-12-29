@@ -39,6 +39,7 @@
 #include "solar_os_contacts.h"
 #endif
 #include "solar_os_memory.h"
+#include "solar_os_vm_heap.h"
 #if SOLAR_OS_PACKAGE_SERVICE_DLP_CLIENT
 #include "solar_os_display_link.h"
 #endif
@@ -537,9 +538,14 @@ static void solua_send_cstr_output(const char *text)
     }
 }
 
-static void *solua_alloc(void *ud, void *ptr, size_t osize, size_t nsize)
+/* The heap of the interactive interpreter, which may be in swap while the
+ * prompt waits for input. NULL when there is no swap. Other tasks never touch
+ * Lua's memory: objects that a driver or worker uses live outside it. */
+static solar_os_vm_heap_t *solua_heap;
+
+/* user is solua_heap, or NULL for a script run, which is never idle. */
+static void *solua_alloc(void *user, void *ptr, size_t osize, size_t nsize)
 {
-    (void)ud;
     (void)osize;
 
     if (nsize == 0) {
@@ -548,9 +554,11 @@ static void *solua_alloc(void *ud, void *ptr, size_t osize, size_t nsize)
     }
 
     if (ptr == NULL) {
-        return solar_os_memory_alloc(nsize,
-                                     SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
-                                     "lua.heap");
+        ptr = solar_os_vm_heap_alloc(user, nsize);
+        return ptr != NULL ? ptr :
+            solar_os_memory_alloc(nsize,
+                                  SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
+                                  "lua.heap");
     }
     return solar_os_memory_realloc(ptr,
                                    nsize,
@@ -8126,13 +8134,36 @@ cleanup:
     return result->status;
 }
 
+/* Wait for the next line. Lua's heap may leave meanwhile. False when the
+ * application stops before the heap could come back; Lua must not run again. */
+static bool solua_wait_input(solua_input_t *input)
+{
+    solar_os_vm_heap_leave(solua_heap);
+    const bool received = xQueueReceive(solua.input, input, portMAX_DELAY) == pdPASS;
+    bool told = false;
+    while (!solar_os_vm_heap_enter(solua_heap, 250U)) {
+        if (solua.stop_requested) {
+            return false;
+        }
+        if (!told) {
+            solua_send_message(SOLUA_EVENT_OUTPUT,
+                               "waiting for memory to bring the session back from swap\n");
+            told = true;
+        }
+    }
+    if (!received) {
+        input->exit = true;
+    }
+    return true;
+}
+
 static void solua_run_repl(lua_State *L)
 {
     solua_send_message(SOLUA_EVENT_PROMPT, "> ");
     while (!solua.stop_requested && !solua.repl_exit_requested) {
         solua_input_t input = {0};
-        if (xQueueReceive(solua.input, &input, portMAX_DELAY) != pdPASS) {
-            continue;
+        if (!solua_wait_input(&input)) {
+            break;
         }
         if (input.exit || solua.stop_requested) {
             break;
@@ -8170,7 +8201,8 @@ static void solua_task(void *arg)
     (void)arg;
 
     SOLAR_OS_LOGI(TAG, "task start: mode=%s", solua.mode == SOLUA_MODE_REPL ? "repl" : "script");
-    lua_State *L = lua_newstate(solua_alloc, NULL);
+    solua_heap = solua.mode == SOLUA_MODE_REPL ? solar_os_vm_heap_create("lua") : NULL;
+    lua_State *L = lua_newstate(solua_alloc, solua_heap);
     bool success = false;
     if (L == NULL) {
         solua_send_message(SOLUA_EVENT_ERROR, "out of memory");
@@ -8232,8 +8264,13 @@ done:
         if (servo_cleanup != ESP_OK) SOLAR_OS_LOGW(TAG, "Servo cleanup: %s", esp_err_to_name(servo_cleanup));
 #endif
         solar_os_rtc_release_owner("lua");
-        lua_close(L);
+        /* Stopped while in swap: the state cannot be read, only dropped. */
+        if (solar_os_vm_heap_entered(solua_heap)) {
+            lua_close(L);
+        }
     }
+    solar_os_vm_heap_destroy(solua_heap);
+    solua_heap = NULL;
 
     solua_event_t event = {
         .type = SOLUA_EVENT_DONE,
@@ -8533,6 +8570,8 @@ static void solua_stop(solar_os_context_t *ctx)
                 solua.task = NULL;
                 solua.task_done = true;
                 solua.vm_active = false;
+                solar_os_vm_heap_destroy(solua_heap);
+                solua_heap = NULL;
             }
         }
     }

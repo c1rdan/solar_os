@@ -3027,6 +3027,7 @@ sources = [
   "services/solar_os_memory_vm_esp32s3.c",
   "services/solar_os_memory_vm_mmu.c",
   "services/solar_os_memory_vm_setting.c",
+  "services/solar_os_vm_heap.c",
 ]
 requires = ["esp_mm", "hal", "esp_timer", "nvs_flash"]
 

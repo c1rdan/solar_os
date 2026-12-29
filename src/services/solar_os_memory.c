@@ -16,6 +16,7 @@
 #include "sdkconfig.h"
 #include "solar_os_log.h"
 #include "solar_os_memory_vm.h"
+#include "solar_os_vm_heap.h"
 
 void __real_heap_caps_free(void *ptr);
 void *__real_heap_caps_malloc(size_t bytes, uint32_t caps);
@@ -119,6 +120,7 @@ void solar_os_memory_init(void)
     memory_arena_setup();
     /* Swap regions take their physical pages from the arena set up above. */
     solar_os_memory_vm_init();
+    solar_os_vm_heap_init();
 #if SOLAR_OS_PACKAGE_SERVICE_MEMORY_VM
     solar_os_vm_window(&vm_window_start, &vm_window_bytes);
 #endif
@@ -830,6 +832,18 @@ void *solar_os_memory_realloc(void *ptr,
     if (!memory_class_valid(memory_class)) {
         return NULL;
     }
+    if (memory_in_vm_window(ptr)) {
+        size_t before;
+        void *resized = solar_os_vm_heap_realloc(ptr, size, &before);
+        if (resized || !before) return resized;
+        /* Its heap cannot grow: continue in ordinary memory. */
+        resized = solar_os_memory_alloc(size, memory_class, tag);
+        if (resized) {
+            memcpy(resized, ptr, before < size ? before : size);
+            solar_os_memory_free(ptr);
+        }
+        return resized;
+    }
 
     if (arena_mutex && (solar_os_memory_arena_contains(&memory_arena, ptr) ||
         size >= SOLAR_OS_PSRAM_BULK_MIN_BYTES ||
@@ -953,6 +967,10 @@ void IRAM_ATTR solar_os_memory_free(void *ptr)
         arena_lock();
         (void)solar_os_memory_arena_free(&memory_arena, ptr);
         arena_unlock();
+        return;
+    }
+    if (memory_in_vm_window(ptr)) {
+        solar_os_vm_heap_free(ptr);
         return;
     }
     __real_heap_caps_free(ptr);

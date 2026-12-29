@@ -60,6 +60,17 @@ class MemoryVmTest(unittest.TestCase):
             result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
             self.assertIn("passed", result.stdout)
 
+    def test_swappable_heap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = self.build(Path(tmp), "#define SOLAR_OS_PACKAGE_SERVICE_MEMORY_VM 1\n", [
+                ROOT / "tests/host/vm_heap_test.c",
+                ROOT / "src/services/solar_os_memory_vm.c",
+                ROOT / "src/services/solar_os_vm_heap.c",
+                ROOT / "src/services/solar_os_memory_arena.c",
+            ], "heap")
+            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+            self.assertIn("passed", result.stdout)
+
     def test_sdk_drivers_recognise_swap_regions_as_psram(self):
         # Otherwise the SD driver gives a region to a DMA engine that cannot
         # reach it, and large files are written as zeros.
