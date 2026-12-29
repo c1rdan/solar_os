@@ -81,6 +81,7 @@ class NativeForegroundTest(unittest.TestCase):
                  "foreground_guest_suspend", "foreground_console_gfx",
                  "foreground_console_gfx_acquire", "foreground_console_gfx_release",
                  "foreground_console_gfx_take_redraw",
+                 "foreground_swappable_app", "foreground_service_keeps_nothing", "foreground_override_service",
                  "foreground_get_service", "foreground_worker_cleanup",
                  "solar_os_native_foreground_entry", "solar_os_native_foreground_owner",
                  "solar_os_native_foreground_claim", "solar_os_native_foreground_release",

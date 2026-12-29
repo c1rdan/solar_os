@@ -1323,7 +1323,7 @@ static void suspend_foreground_session(void)
 
     solar_os_session_entry_t *session = session_state.foreground_session;
     session_prepare_context(session);
-    if (session->app != NULL && session->app->suspend != NULL) {
+    if (session->app != NULL) {
         solar_os_app_suspend(session->app, session_state.ctx);
     }
     session->graphics_active = solar_os_context_graphics_active(session_state.ctx);
@@ -1491,7 +1491,7 @@ static void suspend_detached_session(solar_os_session_entry_t *session)
     solar_os_session_context_snapshot_t previous = {0};
     session_context_capture(&previous);
     session_prepare_context(session);
-    if (session->app != NULL && session->app->suspend != NULL) {
+    if (session->app != NULL) {
         solar_os_app_suspend(session->app, session_state.ctx);
     }
     session->graphics_active = solar_os_context_graphics_active(session_state.ctx);

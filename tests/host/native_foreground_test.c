@@ -48,7 +48,7 @@ static esp_err_t solar_os_shell_io_write_len(solar_os_shell_io_t *io, const char
     return ESP_OK;
 }
 typedef struct { int unused; } solar_os_app_registry_entry_t;
-typedef struct { solar_os_native_app_manifest_v2_t manifest; atomic_bool active;
+typedef struct { solar_os_native_app_manifest_v2_t manifest; atomic_bool active; solar_os_app_t app;
     solar_os_app_registry_entry_t registry; char owner[32]; bool command; } foreground_slot_t;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
@@ -72,6 +72,7 @@ typedef struct {
     int result, exit_code;
     char detail[160];
     int command_storage;
+    int arguments;
     void *gfx, *keys, *pointers, *axes, *presenter, *audio, *console;
 } foreground_state_t;
 static foreground_state_t first, second;
@@ -203,6 +204,14 @@ static const void *disk_closed_owner;
 static int solar_os_disk_image_close_owner(const void *owner) {
     disk_closed_owner = owner; return disk_close_failed ? ESP_FAIL : ESP_OK;
 }
+/* Swappable application memory. */
+static bool swappable, pinned;
+static const solar_os_native_memory_api_v1_t app_memory_service;
+static bool solar_os_app_memory_swappable(const solar_os_app_t *app) { assert(app); return swappable; }
+static void solar_os_app_memory_pin(const solar_os_app_t *app) { assert(app == &slots[0].app); pinned = true; }
+static const void *solar_os_native_app_memory_service(uint32_t abi, uint32_t size)
+{ (void)size; return abi == SOLAR_OS_NATIVE_MEMORY_ABI ? &app_memory_service : NULL; }
+static void solar_os_arguments_clear(int *arguments) { *arguments = 0; }
 #include "foreground.inc"
 static void setup(void) {
     memset(&first, 0, sizeof(first)); memset(&second, 0, sizeof(second));
@@ -238,12 +247,32 @@ int main(void) {
     slots[0].command = true;
     assert(foreground_get_service("storage", 1, sizeof(int), &first) == &first.command_storage);
     assert(!foreground_get_service("storage", 1, sizeof(int), &second));
+    /* A command cannot be suspended, so it keeps ordinary memory. */
+    assert(!foreground_override_service("memory", SOLAR_OS_NATIVE_MEMORY_ABI, 0, &first));
+    assert(!foreground_override_service("thread", 1, 0, &first) && !pinned);
     slots[0].command = false;
+    assert(foreground_override_service("memory", SOLAR_OS_NATIVE_MEMORY_ABI, 0, &first) == &app_memory_service);
+    const char *const harmless[] = {"foreground", "libc", "time", "system", "fs", "gfx"};
+    for (size_t i = 0; i < sizeof(harmless) / sizeof(harmless[0]); ++i)
+        assert(!foreground_override_service(harmless[i], 1, 0, &first) && !pinned);
+    /* A thread could use the memory while the app is suspended. */
+    assert(!foreground_override_service("thread", 1, 0, &first) && pinned);
+    /* Another task of the guest, or another guest. */
+    pinned = false;
+    current = &token[1];
+    assert(!foreground_override_service("memory", SOLAR_OS_NATIVE_MEMORY_ABI, 0, &first));
+    assert(!foreground_override_service("thread", 1, 0, &first) && !pinned);
+    current = &token[0];
+    assert(!foreground_override_service("memory", SOLAR_OS_NATIVE_MEMORY_ABI, 0, &second));
     assert(foreground_set_memory_reclaimer(release_cache, &first) == SOLAR_OS_NATIVE_OK);
     assert(foreground_set_memory_reclaimer(release_cache, &first) == SOLAR_OS_NATIVE_ERROR_INVALID_STATE);
     assert(foreground_cache_reclaim(NULL, &first) == 0 && cache_calls == 0);
     atomic_store(&first.cache_ready, true);
     assert(foreground_cache_reclaim(NULL, &first) == 4096 && cache_calls == 1);
+    /* Swapping keeps the guest's caches, and never runs guest code. */
+    swappable = true;
+    assert(foreground_cache_reclaim(NULL, &first) == 0 && cache_calls == 1);
+    swappable = false;
     atomic_store(&first.cache_reclaiming, true);
     assert(foreground_cache_reclaim(NULL, &first) == 0 && cache_calls == 1);
     atomic_store(&first.cache_reclaiming, false);

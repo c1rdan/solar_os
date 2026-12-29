@@ -20,6 +20,7 @@
 #include "solar_os_gfx.h"
 #include "solar_os_keys.h"
 #include "solar_os_manual.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_storage.h"
 
@@ -192,7 +193,7 @@ static bool reader_document_is_epub(const char *document_path)
 
 static void *reader_malloc(size_t size)
 {
-    return solar_os_memory_alloc(size,
+    return solar_os_app_memory_alloc(solar_os_application_descriptor(), size,
                                  SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
                                  "reader.asset");
 }
@@ -1506,6 +1507,9 @@ static void reader_suspend(solar_os_context_t *ctx)
     reader.suspended_anchor_valid = reader.layout_valid;
     reader.suspended = true;
     solar_os_context_set_graphics_active(ctx, false);
+    /* Swap can take the whole document. Another task must not free part of it
+     * then, because it may be out already. */
+    if (solar_os_app_memory_swappable(solar_os_application_descriptor())) return;
     if (!solar_os_memory_register_reclaimer(&reader.layout_reclaimer))
         (void)reader_reclaim_layout(NULL, reader_state);
 }

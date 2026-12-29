@@ -71,6 +71,24 @@ class MemoryVmTest(unittest.TestCase):
             result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
             self.assertIn("passed", result.stdout)
 
+    def test_application_lifecycle_with_swappable_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp, "app-memory")
+            subprocess.run([
+                "cc", "-std=c11", "-D_GNU_SOURCE", "-DSOLAR_OS_PACKAGE_SERVICE_MEMORY_VM=1",
+                "-Wall", "-Wextra", "-Werror", "-g", "-fsanitize=address,undefined",
+                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                "-include", str(ROOT / "tests/host/compat.h"),
+                *("-I" + str(ROOT / path) for path in (
+                    "tests/host", "include", "src", "src/services", "src/shell",
+                    "components/u8g2/src/clib")),
+                str(ROOT / "tests/host/app_memory_test.c"), str(ROOT / "src/solar_os.c"),
+                str(ROOT / "src/services/solar_os_app_memory.c"),
+                str(ROOT / "src/services/solar_os_native_handles.c"), "-o", str(binary),
+            ], check=True)
+            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+            self.assertIn("passed", result.stdout)
+
     def test_sdk_drivers_recognise_swap_regions_as_psram(self):
         # Otherwise the SD driver gives a region to a DMA engine that cannot
         # reach it, and large files are written as zeros.

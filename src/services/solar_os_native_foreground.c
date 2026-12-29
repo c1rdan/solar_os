@@ -22,6 +22,8 @@
 #include "solar_os_native.h"
 #include "solar_os_native_app_abi.h"
 #include "solar_os_native_storage.h"
+#include "solar_os_native_app_memory.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_storage.h"
 #include "solar_os_disk_image.h"
@@ -165,6 +167,14 @@ static int foreground_result(esp_err_t err)
     }
 }
 
+/* The app that owns this guest's memory, when that memory may leave while the
+ * guest is suspended. Guests that cannot suspend are stopped instead. */
+static const solar_os_app_t *foreground_swappable_app(const foreground_state_t *state)
+{
+    return !state->slot->command && (state->slot->manifest.flags & SOLAR_OS_NATIVE_APP_RESUMABLE) ?
+        &state->slot->app : NULL;
+}
+
 static uint64_t foreground_time_us(void) { return (uint64_t)esp_timer_get_time(); }
 
 static void foreground_sleep_ms(uint32_t ms)
@@ -263,7 +273,8 @@ static int foreground_video_open_ex(uint16_t width, uint16_t height,
         .request_high_refresh = true, .clear_background_on_resume = true,
         .literal_direct_palette = true, .background_index = background_index,
     };
-    esp_err_t err = solar_os_frame_presenter_init(&state->presenter, state->gfx, &config);
+    esp_err_t err = solar_os_frame_presenter_init_for_app(&state->presenter, state->gfx, &config,
+        foreground_swappable_app(state));
     if (err != ESP_OK)
         SOLAR_OS_LOGW("solar_os_foreground", "video_open %ux%u init failed: %s",
             width, height, esp_err_to_name(err));
@@ -286,7 +297,8 @@ static int foreground_video_open_mono1(uint16_t width, uint16_t height, uint16_t
         .request_high_refresh=true, .clear_background_on_resume=true,
         .literal_direct_palette=true,
     };
-    esp_err_t err = solar_os_frame_presenter_init(&state->presenter, state->gfx, &config);
+    esp_err_t err = solar_os_frame_presenter_init_for_app(&state->presenter, state->gfx, &config,
+        foreground_swappable_app(state));
     if (err == ESP_OK) state->frame_size = (size_t)stride*height;
     return foreground_result(err);
 }
@@ -326,7 +338,8 @@ static int foreground_video_open_index2(uint16_t width, uint16_t height, uint16_
         .allow_mono_fallback = true, .request_high_refresh = true,
         .reverse_direct_palette = true, .clear_background_on_resume = true,
     };
-    esp_err_t err = solar_os_frame_presenter_init(&state->presenter, state->gfx, &config);
+    esp_err_t err = solar_os_frame_presenter_init_for_app(&state->presenter, state->gfx, &config,
+        foreground_swappable_app(state));
     if (err == ESP_OK) {
         state->frame_size = (size_t)(width / 4U) * height;
         state->themed_index2 = true;
@@ -841,6 +854,9 @@ static size_t foreground_cache_reclaim(const solar_os_memory_pressure_request_t 
 {
     (void)request;
     foreground_state_t *state = user;
+    /* Swap moves all of the guest's memory, and brings its caches back. Guest
+     * code must not run then: the memory it works on may be out. */
+    if (solar_os_app_memory_swappable(&state->slot->app)) return 0;
     if (!atomic_load(&state->cache_ready) || atomic_exchange(&state->cache_reclaiming, true)) return 0;
     size_t released = 0;
     if (atomic_load(&state->cache_ready) && !atomic_load(&state->stop_requested) && state->cache_release)
@@ -966,6 +982,31 @@ static const solar_os_native_foreground_api_v1_t foreground_api = {
 
 
 
+/* Services that are done with the guest's memory when a call returns. Any other
+ * service (threads, streams, devices, libraries, ...) may keep a pointer to it
+ * and use it while the guest is suspended. */
+static bool foreground_service_keeps_nothing(const char *name)
+{
+    static const char *const names[] = {
+        "foreground", "memory", "libc", "time", "system", "fs", "gfx",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (!strcmp(name, names[i])) return true;
+    return false;
+}
+
+static const void *foreground_override_service(const char *name, uint32_t abi,
+                                               uint32_t size, void *user)
+{
+    foreground_state_t *state = user;
+    if (state != foreground_current() || !foreground_caller()) return NULL;
+    const solar_os_app_t *app = foreground_swappable_app(state);
+    if (!app) return NULL;
+    if (!strcmp(name, "memory")) return solar_os_native_app_memory_service(abi, size);
+    if (!foreground_service_keeps_nothing(name)) solar_os_app_memory_pin(app);
+    return NULL;
+}
+
 static const void *foreground_get_service(const char *name, uint32_t abi,
                                            uint32_t size, void *user)
 {
@@ -1058,6 +1099,7 @@ static void foreground_worker(void *arg)
         .get_service = foreground_get_service, .service_user = state,
         .cleanup = foreground_worker_cleanup,
         .expected_manifest = state->slot->command ? NULL : &state->slot->manifest,
+        .override_service = foreground_override_service,
     };
     char detail[160] = {0};
     state->result = ESP_OK;

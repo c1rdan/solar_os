@@ -17,6 +17,7 @@
 #include "esp_heap_caps.h"
 #include "solar_os_ble_keyboard.h"
 #include "solar_os_gfx.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_storage.h"
 #include "solar_os_stb_image.h"
@@ -92,7 +93,7 @@ static int32_t view_read_le32s(const uint8_t *data)
 
 static uint8_t *view_alloc(size_t len)
 {
-    return solar_os_memory_alloc(len,
+    return solar_os_app_memory_alloc(solar_os_application_descriptor(), len,
                                  SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
                                  "view.image");
 }
@@ -1014,7 +1015,8 @@ static bool view_present_color(solar_os_gfx_t *gfx, int x, int y, int width, int
     if (w <= 0 || h <= 0 || w > UINT16_MAX / 2 || h > UINT16_MAX) return false;
     const size_t bytes = (size_t)w * h * 2U;
     if (bytes > view_state.rgb565_capacity) {
-        uint8_t *pixels = solar_os_memory_realloc(view_state.rgb565, bytes,
+        uint8_t *pixels = solar_os_app_memory_realloc(solar_os_application_descriptor(),
+            view_state.rgb565, bytes,
             SOLAR_OS_MEMORY_EXTERNAL_REQUIRED, "view.rgb565");
         if (!pixels) return false;
         view_state.rgb565 = pixels;

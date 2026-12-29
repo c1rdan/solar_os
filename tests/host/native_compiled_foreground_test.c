@@ -43,6 +43,8 @@ static esp_err_t foreground_write(const char *text, size_t bytes, void *user)
 { (void)text; (void)bytes; assert(user); return ESP_OK; }
 static const void *foreground_get_service(const char *name, uint32_t abi, uint32_t size, void *user)
 { (void)name; (void)abi; (void)size; assert(user); return NULL; }
+static const void *foreground_override_service(const char *name, uint32_t abi, uint32_t size, void *user)
+{ (void)name; (void)abi; (void)size; assert(user); return NULL; }
 static void foreground_worker_cleanup(void *user) { assert(user); ++cleanups; }
 esp_err_t solar_os_native_storage_init(solar_os_native_storage_context_t *storage,
     const char *cwd, solar_os_native_cancel_fn cancel, void *cancel_user)
@@ -68,6 +70,7 @@ esp_err_t solar_os_native_run_compiled_app(const solar_os_component_t *compiled,
         !memcmp(options->expected_manifest, &manifest, sizeof(manifest)));
     assert(options->get_service == foreground_get_service && options->write == foreground_write);
     assert(options->service_user == options->write_user && options->cleanup == foreground_worker_cleanup);
+    assert(options->override_service == foreground_override_service);
     ++dispatches;
     *code = compiled->entry(argc, argv);
     options->cleanup(options->service_user);
