@@ -38,6 +38,7 @@ static solar_os_memory_class_t last_failure_class;
 static size_t last_failure_size;
 static char last_failure_tag[SOLAR_OS_MEMORY_TAG_MAX];
 static solar_os_memory_arena_t memory_arena;
+#if SOLAR_OS_PACKAGE_SERVICE_MEMORY_VM
 /* Addresses of swap regions. Kept here because solar_os_memory_free() must not
  * call into flash before it knows that ptr is not an ordinary-heap block. */
 static uintptr_t vm_window_start;
@@ -47,12 +48,13 @@ static size_t vm_window_bytes;
 /* Behind esp_ptr_external_ram(). Without swap regions in the answer, the SD
  * driver takes a region for internal RAM and gives it to a DMA engine that
  * cannot reach it: writes store zeros and reads leave the buffer unchanged. */
-#if CONFIG_SPIRAM
 bool __real_esp_psram_check_ptr_addr(const void *ptr);
 bool IRAM_ATTR __wrap_esp_psram_check_ptr_addr(const void *ptr)
 {
     return memory_in_vm_window(ptr) || __real_esp_psram_check_ptr_addr(ptr);
 }
+#else
+#define memory_in_vm_window(ptr) false
 #endif
 
 static StaticSemaphore_t arena_mutex_storage;
@@ -119,7 +121,9 @@ void solar_os_memory_init(void)
     /* Swap regions take their physical pages from the arena set up above. */
     solar_os_memory_vm_init();
     solar_os_vm_heap_init();
+#if SOLAR_OS_PACKAGE_SERVICE_MEMORY_VM
     solar_os_vm_window(&vm_window_start, &vm_window_bytes);
+#endif
 }
 
 static void arena_lock(void) { (void)xSemaphoreTake(arena_mutex, portMAX_DELAY); }
