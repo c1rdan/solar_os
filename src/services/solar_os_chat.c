@@ -11,6 +11,7 @@
 #include "nvs.h"
 #include "solar_os_identity.h"
 #include "solar_os_memory.h"
+#include "solar_os_vm_buffer.h"
 #include "solar_os_messaging.h"
 #include "solar_os_storage.h"
 
@@ -52,10 +53,14 @@ typedef struct gateway_store {
     uint32_t rx_count;
     uint32_t tx_count;
     uint32_t dropped_count;
+    /* The two large tables can be in swap between uses: use each of them only
+     * under chat_table_lock() with its region. */
     solar_os_chat_event_t *events;
+    solar_os_vm_region_t *events_region;
     size_t event_head;
     size_t event_count;
     solar_os_chat_command_t *commands;
+    solar_os_vm_region_t *commands_region;
     size_t command_head;
     size_t command_count;
     solar_os_chat_channel_t channels[SOLAR_OS_CHAT_CHANNEL_CAPACITY];
@@ -117,6 +122,22 @@ static void chat_lock(void)
 static void chat_unlock(void)
 {
     xSemaphoreGive(chat.lock);
+}
+
+/* chat_lock() plus access to the table in region, which can be in swap. False
+ * when it did not come back in time; the lock is not taken then. */
+#define CHAT_TABLE_WAIT_MS 3000U
+static bool chat_table_lock(solar_os_vm_region_t *region)
+{
+    if (!solar_os_vm_region_enter(region, CHAT_TABLE_WAIT_MS)) return false;
+    chat_lock();
+    return true;
+}
+
+static void chat_table_unlock(solar_os_vm_region_t *region)
+{
+    chat_unlock();
+    solar_os_vm_region_leave(region);
 }
 
 static uint32_t chat_next_id(uint32_t *next)
@@ -444,19 +465,15 @@ static esp_err_t chat_state_init(void)
         if (chat.edit_lock) vSemaphoreDelete(chat.edit_lock);
         memset(&chat, 0, sizeof(chat)); return ESP_ERR_NO_MEM;
     }
-    chat.events = solar_os_memory_calloc(
-        SOLAR_OS_CHAT_STORE_CAPACITY,
-        sizeof(*chat.events),
-        SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
-        "chat.events");
-    chat.commands = solar_os_memory_calloc(
-        SOLAR_OS_CHAT_OUTBOX_CAPACITY,
-        sizeof(*chat.commands),
-        SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
-        "chat.commands");
+    chat.events = solar_os_vm_buffer_create(
+        SOLAR_OS_CHAT_STORE_CAPACITY * sizeof(*chat.events), "chat.events", &chat.events_region);
+    _Static_assert(SOLAR_OS_CHAT_OUTBOX_CAPACITY * sizeof(*chat.commands) <= 64U * 1024U,
+                   "the commands must fit one page of a swap region");
+    chat.commands = solar_os_vm_buffer_create(
+        SOLAR_OS_CHAT_OUTBOX_CAPACITY * sizeof(*chat.commands), "chat.commands", &chat.commands_region);
     if (chat.events == NULL || chat.commands == NULL) {
-        solar_os_memory_free(chat.events);
-        solar_os_memory_free(chat.commands);
+        solar_os_vm_buffer_destroy(chat.events, chat.events_region);
+        solar_os_vm_buffer_destroy(chat.commands, chat.commands_region);
         vSemaphoreDelete(chat.lock);
         vSemaphoreDelete(chat.edit_lock);
         memset(&chat, 0, sizeof(chat));
@@ -520,6 +537,10 @@ static esp_err_t chat_change_membership(const char *channel, solar_os_chat_comma
     esp_err_t error = chat_state_init(); if (error != ESP_OK) return error;
     solar_os_chat_saved_config_t *config = solar_os_memory_calloc(1, sizeof(*config), SOLAR_OS_MEMORY_EXTERNAL_REQUIRED, "gateway.membership");
     if (!config) return ESP_ERR_NO_MEM;
+    /* Before the membership is saved: the command must follow. */
+    if (!solar_os_vm_region_enter(chat.commands_region, CHAT_TABLE_WAIT_MS)) {
+        solar_os_memory_free(config); return ESP_ERR_NO_MEM;
+    }
     xSemaphoreTake(chat.edit_lock, portMAX_DELAY);
     chat_lock(); chat_snapshot_config_locked(config);
     int index = chat_channel_index_locked(channel);
@@ -547,6 +568,7 @@ static esp_err_t chat_change_membership(const char *channel, solar_os_chat_comma
         if (index >= 0) chat.channels[index].desired = joining;
         chat_unlock();
     }
+    solar_os_vm_region_leave(chat.commands_region);
     xSemaphoreGive(chat.edit_lock); chat_wipe_config(config); solar_os_memory_free(config);
     if (error == ESP_OK) {
         if (joining) {
@@ -603,7 +625,12 @@ esp_err_t solar_os_chat_read_event_after(uint32_t *cursor,
     if (error != ESP_OK) {
         return error;
     }
+    /* Callers poll this. No news must not bring the events in. */
     chat_lock();
+    const bool news = chat.event_count && (int32_t)(chat.next_event_id - 1U - *cursor) > 0;
+    chat_unlock();
+    if (!news) return ESP_ERR_NOT_FOUND;
+    if (!chat_table_lock(chat.events_region)) return ESP_ERR_NO_MEM;
     const size_t oldest =
         (chat.event_head + SOLAR_OS_CHAT_STORE_CAPACITY - chat.event_count) %
         SOLAR_OS_CHAT_STORE_CAPACITY;
@@ -618,7 +645,7 @@ esp_err_t solar_os_chat_read_event_after(uint32_t *cursor,
             break;
         }
     }
-    chat_unlock();
+    chat_table_unlock(chat.events_region);
     return found ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
@@ -914,6 +941,8 @@ esp_err_t solar_os_gateway_sync_publish(const solar_os_chat_event_t *event,
             return error;
         }
     }
+    /* The connection and channel state counts even when the event is lost. */
+    const bool stored = solar_os_vm_region_enter(chat.events_region, CHAT_TABLE_WAIT_MS);
     chat_lock();
     if (event->type == SOLAR_OS_CHAT_EVENT_CONNECTED ||
         event->type == SOLAR_OS_CHAT_EVENT_DISCONNECTED) {
@@ -945,8 +974,10 @@ esp_err_t solar_os_gateway_sync_publish(const solar_os_chat_event_t *event,
             chat.channel_count--;
         }
     }
-    chat_publish_event_locked(event, key);
+    if (stored) chat_publish_event_locked(event, key);
+    else chat.dropped_count++;
     chat_unlock();
+    if (stored) solar_os_vm_region_leave(chat.events_region);
     if (event->channel[0] != '\0' &&
         (event->type == SOLAR_OS_CHAT_EVENT_CHANNEL ||
          event->type == SOLAR_OS_CHAT_EVENT_JOINED)) {
@@ -984,15 +1015,19 @@ esp_err_t solar_os_chat_outbox_peek(solar_os_chat_command_t *command)
         return error;
     }
     chat_lock();
+    const bool empty = chat.command_count == 0;
+    chat_unlock();
+    if (empty) return ESP_ERR_NOT_FOUND;
+    if (!chat_table_lock(chat.commands_region)) return ESP_ERR_NO_MEM;
     if (chat.command_count == 0) {
-        chat_unlock();
+        chat_table_unlock(chat.commands_region);
         return ESP_ERR_NOT_FOUND;
     }
     const size_t oldest =
         (chat.command_head + SOLAR_OS_CHAT_OUTBOX_CAPACITY -
          chat.command_count) % SOLAR_OS_CHAT_OUTBOX_CAPACITY;
     *command = chat.commands[oldest];
-    chat_unlock();
+    chat_table_unlock(chat.commands_region);
     return ESP_OK;
 }
 
@@ -1005,22 +1040,22 @@ esp_err_t solar_os_chat_outbox_ack(uint32_t id)
     if (error != ESP_OK) {
         return error;
     }
-    chat_lock();
+    if (!chat_table_lock(chat.commands_region)) return ESP_ERR_NO_MEM;
     if (chat.command_count == 0) {
-        chat_unlock();
+        chat_table_unlock(chat.commands_region);
         return ESP_ERR_NOT_FOUND;
     }
     const size_t oldest =
         (chat.command_head + SOLAR_OS_CHAT_OUTBOX_CAPACITY -
          chat.command_count) % SOLAR_OS_CHAT_OUTBOX_CAPACITY;
     if (chat.commands[oldest].id != id) {
-        chat_unlock();
+        chat_table_unlock(chat.commands_region);
         return ESP_ERR_INVALID_STATE;
     }
     memset(&chat.commands[oldest], 0, sizeof(chat.commands[oldest]));
     chat.command_count--;
     chat.tx_count++;
-    chat_unlock();
+    chat_table_unlock(chat.commands_region);
     return ESP_OK;
 }
 
@@ -1041,7 +1076,8 @@ const char *solar_os_chat_state_name(solar_os_chat_state_t state)
 
 static void gateway_store_free(solar_os_chat_store_state_t *store)
 {
-    solar_os_memory_free(store->events); solar_os_memory_free(store->commands);
+    solar_os_vm_buffer_destroy(store->events, store->events_region);
+    solar_os_vm_buffer_destroy(store->commands, store->commands_region);
     if (store->lock) vSemaphoreDelete(store->lock);
     if (store->edit_lock) vSemaphoreDelete(store->edit_lock);
     volatile unsigned char *bytes = (volatile unsigned char *)store;

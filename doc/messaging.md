@@ -246,7 +246,7 @@ exist in `messages list` but disappear from Chat. With no explicit conversation
 argument, Chat initially selects an unread conversation, preferring the most
 recent one.
 
-The 16-entry outbox contains only pending outbound requests. It is volatile: it
+The 15-entry outbox contains only pending outbound requests. It is volatile: it
 survives provider-job restarts but not a reboot. Sent, delivered, failed, and
 cancelled messages remain in conversation history but leave the outbox. Use
 `outbox` or `messages outbox` to list pending work and `outbox cancel

@@ -12,7 +12,8 @@
 #include "solar_os_terminal.h"
 #include "solar_os_tui_widgets.h"
 
-#define MESSAGES_PAGE_SIZE SOLAR_OS_MESSAGING_OUTBOX_CAPACITY
+#define MESSAGES_PAGE_SIZE 16U
+_Static_assert(MESSAGES_PAGE_SIZE >= SOLAR_OS_MESSAGING_OUTBOX_CAPACITY, "one page shows the whole outbox");
 #define MESSAGES_LINE_MAX (SOLAR_OS_TERMINAL_MAX_COLS * 4U + 1U)
 
 typedef enum { MESSAGES_INSTANCES, MESSAGES_CONNECTIONS, MESSAGES_BROWSER } messages_tab_t;
