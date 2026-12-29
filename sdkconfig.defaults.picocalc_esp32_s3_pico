@@ -3,6 +3,8 @@
 # This board must NOT use SPIRAM_MODE_OCT. An octal configuration would claim
 # GPIO33-37, which carry the LCD SPI signals (GPIO35-37) on the PicoCalc, and a
 # PSRAM mode mismatch aborts the boot. GPIO26-32 belong to the flash.
+# Native modules use the Newlib C ABI.
+CONFIG_LIBC_NEWLIB=y
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_USB_HOST_HUBS_SUPPORTED=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
@@ -74,7 +76,7 @@ CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP=y
 # boards without PSRAM continue to use internal RAM.
 CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
 CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
 CONFIG_FREERTOS_HZ=1000
 CONFIG_PM_ENABLE=y
 # Run the light-sleep entry and exit from IRAM. IDF's first wake-up estimate is

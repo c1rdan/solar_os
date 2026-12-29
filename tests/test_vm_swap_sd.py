@@ -2,12 +2,17 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from test_foreground_presenter import production_functions
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from patch_fatfs import extended_config
+
 FATFS = Path(os.environ.get("IDF_PATH", Path.home() / ".platformio/packages/framework-espidf")) / "components/fatfs"
 
 HEADERS = {
@@ -62,9 +67,10 @@ class VmSwapSdTest(unittest.TestCase):
         self.assertIn(lock, source)
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
-            for name in ("ff.c", "ffunicode.c", "ff.h", "ffconf.h", "diskio.h"):
+            for name in ("ff.c", "ffunicode.c", "ff.h", "diskio.h"):
                 shutil.copy(FATFS / "src" / name, stage / name)
             shutil.copy(FATFS / "diskio/diskio_impl.h", stage)
+            (stage / "ffconf.h").write_text(extended_config((FATFS / "src/ffconf.h").read_text(encoding="utf-8")))
             for name, text in HEADERS.items():
                 (stage / name).parent.mkdir(exist_ok=True)
                 (stage / name).write_text(text)
