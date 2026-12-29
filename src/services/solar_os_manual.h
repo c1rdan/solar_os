@@ -26,8 +26,8 @@ typedef struct {
     void *pin;
 } solar_os_manual_catalog_t;
 
-/* Retain one catalog through all uses of its borrowed pages. A NULL catalog
- * in find or search uses the current legacy view. */
+/* Retain one catalog through all uses of its borrowed pages. Page pointers,
+ * and page strings other than loaded text, are valid only until release. */
 void solar_os_manual_catalog_acquire(bool bundled, solar_os_manual_catalog_t *catalog);
 void solar_os_manual_catalog_release(solar_os_manual_catalog_t *catalog);
 const solar_os_manual_page_t *solar_os_manual_catalog_find(const solar_os_manual_catalog_t *catalog,
@@ -49,15 +49,11 @@ esp_err_t solar_os_manual_load_contract(const solar_os_manual_page_t *page,
                                         bool *owned);
 void solar_os_manual_release_text(const char *text, bool owned);
 
-size_t solar_os_manual_count(void);
-const solar_os_manual_page_t *solar_os_manual_get(size_t index);
 /* Signed-catalog validation uses the firmware-bundled compatibility set. */
 size_t solar_os_manual_embedded_count(void);
 const solar_os_manual_page_t *solar_os_manual_embedded_get(size_t index);
-const solar_os_manual_page_t *solar_os_manual_find(const char *name);
-size_t solar_os_manual_search(const char *query,
-                              const solar_os_manual_page_t **results,
-                              size_t capacity);
+/* Whether the current manual has a page or unique alias of this name. */
+bool solar_os_manual_exists(const char *name);
 size_t solar_os_manual_reference_count(void);
 const solar_os_manual_reference_t *solar_os_manual_reference_get(size_t index);
 esp_err_t solar_os_manual_reference_text(

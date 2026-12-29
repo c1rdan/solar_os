@@ -945,15 +945,10 @@ solar_os_docs_get_status = ["docs.status"]
 solar_os_docs_update = ["docs.update"]
 solar_os_docs_reset = ["docs.reset"]
 solar_os_docs_manual_index_available = ["docs.available"]
-solar_os_docs_manual_count = ["docs.page_count"]
-solar_os_docs_manual_get = ["docs.page_info"]
 solar_os_docs_load_page = ["docs.read_source"]
-solar_os_manual_count = ["manual.page_count"]
-solar_os_manual_get = ["manual.page_info"]
 solar_os_manual_embedded_count = ["manual.page_count"]
 solar_os_manual_embedded_get = ["manual.page_info"]
-solar_os_manual_find = ["manual.find_page"]
-solar_os_manual_search = ["manual.search_pages"]
+solar_os_manual_exists = ["manual.find_page"]
 solar_os_manual_catalog_find = ["manual.find_page"]
 solar_os_manual_catalog_search = ["manual.search_pages"]
 solar_os_manual_load_body = ["manual.read_page"]
@@ -3441,7 +3436,7 @@ review = "0fc58a39d2a648dd7691b5bcdeb3b09be85b5c68759ed7f407504816ebf8bba4"
 
 [internal.solar_os_docs_init]
 reason = "Boot revalidates the saved manual catalog and activates the local documentation index."
-review = "f7ce6886f72f80de7374a9a7abd0b6ed1f15258390b29560c91040d18491274b"
+review = "01ce1c6311f43d190cd444aa42470a9ef325d18060afdd34d582b2596d1ab969"
 
 [internal.solar_os_engines_init]
 reason = "Boot creates the engines registry and registers CPU and available SIMD engines before dispatch starts."
@@ -3637,19 +3632,19 @@ review = "044161a0b42ec6a69439289e58bedea3afeb0f8ee80e50e611ae4f4b8243a91c"
 
 [internal.solar_os_manual_catalog_acquire]
 reason = "The manual service pins the active index through its metadata visits and text reads."
-review = "255fb4bd174c6d1248b106e78beb23ca9896488fa5bfc8b5bf2db23b3c004fa5"
+review = "e6755e4d01b442f43faa22133ef559e947d1f63f1b360333c7c6351f15d2346e"
 
 [internal.solar_os_manual_catalog_release]
 reason = "The manual service releases its index pin after the visit or read finishes."
-review = "602b1c81d22ad1977a147ffc5dfeaf8a18218cc5bfb2affd898f238883c5ac42"
+review = "4fde055ea19d1ddc5cfb7f884f17dfd5630f68dc3f1b1bd345d04ac418a5194b"
 
 [internal.solar_os_docs_manual_snapshot_acquire]
 reason = "The Core manual catalog takes a reference to the signed index while its metadata is borrowed."
-review = "250732fb225b8c4fc5d0c5990c849a03f6763c71cce6ca03b41fb1341c7aed13"
+review = "92f6d98e88f712706fb4a8125b1753d0e422a4ca94fcd9b2787c4d7c63361010"
 
 [internal.solar_os_docs_manual_snapshot_release]
 reason = "The Core manual catalog releases its index reference and retires displaced metadata after the last reader."
-review = "5cb1bcfaf5a01abfe4b9cd109e6027952ecb066599f12e20f684bcb6d898c384"
+review = "4ba51f7031c9888b9abea2420c72118531a240436a9a522435c1560bd941a436"
 
 [internal.solar_os_rtsp_url_parse]
 reason = "The RTSP backend decomposes the connection URL and credentials for its transport, normalization and redaction operations."

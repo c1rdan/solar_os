@@ -19,6 +19,7 @@
 #include "solar_os_log.h"
 #include "solar_os_manual.h"
 #include "solar_os_memory.h"
+#include "solar_os_memory_vm.h"
 #include "solar_os_ota.h"
 #include "solar_os_ota_key.h"
 #include "solar_os_storage.h"
@@ -81,7 +82,11 @@ typedef struct {
     size_t blob_size;
     size_t readers;
     bool packed, attached;
-    solar_os_manual_page_t pages[];
+    /* A packed index may keep its pages and strings in a swap region, which
+     * readers enter for as long as they hold a snapshot. This header stays in
+     * ordinary memory, so it can be read while the region is swapped out. */
+    solar_os_vm_region_t *region;
+    solar_os_manual_page_t *pages;
 } docs_manual_index_t;
 
 static esp_err_t docs_validate_catalog_pages(
@@ -143,25 +148,41 @@ static esp_err_t docs_catalog_page_applies(
     return ESP_OK;
 }
 
+/* Longest a manual reader waits for a swapped-out index to come back. */
+#define DOCS_INDEX_SWAP_IN_WAIT_MS 3000U
+
 static portMUX_TYPE docs_lock = portMUX_INITIALIZER_UNLOCKED;
 static solar_os_docs_status_t docs_status;
 static uint64_t docs_generation;
 static docs_manual_index_t *docs_manual_index;
-static docs_manual_index_t *docs_manual_retired_index;
 
 static void docs_manual_index_free(docs_manual_index_t *index)
 {
     if (index != NULL) {
         if (!index->packed) solar_os_memory_free(index->blob);
+        /* Never touches the region, so it is safe while swapped out. */
+        solar_os_vm_region_destroy(index->region);
         solar_os_memory_free(index);
     }
+}
+
+/* The swap device went away with the index swapped out on it. */
+static void docs_manual_index_lost(solar_os_vm_region_t *region, void *user)
+{
+    (void)user;
+    portENTER_CRITICAL(&docs_lock);
+    if (docs_manual_index && docs_manual_index->region == region) {
+        docs_status.available = false;
+        strlcpy(docs_status.last_error, "manual index lost with its swap device; restart to reload",
+                sizeof(docs_status.last_error));
+    }
+    portEXIT_CRITICAL(&docs_lock);
 }
 
 static void docs_manual_index_replace(docs_manual_index_t *replacement)
 {
     portENTER_CRITICAL(&docs_lock);
-    docs_manual_index_t *expired = docs_manual_retired_index;
-    docs_manual_retired_index = docs_manual_index;
+    docs_manual_index_t *expired = docs_manual_index;
     docs_manual_index = replacement;
     if (replacement) replacement->attached = true;
     if (expired) {
@@ -170,9 +191,18 @@ static void docs_manual_index_replace(docs_manual_index_t *replacement)
     }
     portEXIT_CRITICAL(&docs_lock);
 
-    /* Keep the preceding generation for callers of the legacy pointer API.
-     * Explicit snapshots can outlive any number of catalog updates. */
+    /* Every reader holds a snapshot, so the replaced generation goes now, or
+     * when its last snapshot is released. */
     docs_manual_index_free(expired);
+}
+
+static void docs_manual_index_unpin(docs_manual_index_t *index)
+{
+    portENTER_CRITICAL(&docs_lock);
+    index->readers--;
+    const bool expired = !index->readers && !index->attached;
+    portEXIT_CRITICAL(&docs_lock);
+    if (expired) docs_manual_index_free(index);
 }
 
 bool solar_os_docs_manual_snapshot_acquire(solar_os_manual_catalog_t *catalog)
@@ -183,10 +213,19 @@ bool solar_os_docs_manual_snapshot_acquire(solar_os_manual_catalog_t *catalog)
     docs_manual_index_t *index = docs_status.available ? docs_manual_index : NULL;
     if (index && index->readers < SIZE_MAX) {
         index->readers++;
-        *catalog = (solar_os_manual_catalog_t){.pages = index->pages, .count = index->count, .pin = index};
+    } else {
+        index = NULL;
     }
     portEXIT_CRITICAL(&docs_lock);
-    return catalog->pin != NULL;
+    if (!index) return false;
+    /* Outside the lock: bringing a swapped index back can take a while, and
+     * when PSRAM stays full a reader gives up rather than hang. */
+    if (!solar_os_vm_region_enter(index->region, DOCS_INDEX_SWAP_IN_WAIT_MS)) {
+        docs_manual_index_unpin(index);
+        return false;
+    }
+    *catalog = (solar_os_manual_catalog_t){.pages = index->pages, .count = index->count, .pin = index};
+    return true;
 }
 
 void solar_os_docs_manual_snapshot_release(solar_os_manual_catalog_t *catalog)
@@ -194,11 +233,8 @@ void solar_os_docs_manual_snapshot_release(solar_os_manual_catalog_t *catalog)
     if (!catalog || !catalog->pin) return;
     docs_manual_index_t *index = catalog->pin;
     *catalog = (solar_os_manual_catalog_t){0};
-    portENTER_CRITICAL(&docs_lock);
-    index->readers--;
-    const bool expired = !index->readers && !index->attached;
-    portEXIT_CRITICAL(&docs_lock);
-    if (expired) docs_manual_index_free(index);
+    solar_os_vm_region_leave(index->region);
+    docs_manual_index_unpin(index);
 }
 
 static void docs_report_progress(solar_os_docs_progress_fn callback,
@@ -829,13 +865,36 @@ static esp_err_t docs_manual_copy_string_array(
 static void docs_manual_index_pack(docs_manual_index_t **slot)
 {
     docs_manual_index_t *index = *slot;
-    size_t index_bytes = sizeof(*index) + index->count * sizeof(index->pages[0]);
-    docs_manual_index_t *packed = solar_os_memory_alloc(index_bytes + index->blob_used,
-        SOLAR_OS_MEMORY_EXTERNAL_RESIDENT, "docs.metadata");
-    if (!packed) return; /* Keep the valid index if the optional copy cannot fit. */
-    memcpy(packed, index, index_bytes);
+    const size_t table_bytes = index->count * sizeof(index->pages[0]);
+    const size_t data_bytes = table_bytes + index->blob_used;
+    /* Where swap regions exist, the index can move to swap while no one reads
+     * it; elsewhere it is one resident block, as before. */
+    solar_os_vm_region_t *region = solar_os_vm_region_create(data_bytes, "docs", docs_manual_index_lost, NULL);
+    docs_manual_index_t *packed = NULL;
+    uint8_t *data = NULL;
+    if (region) {
+        packed = solar_os_memory_alloc(sizeof(*packed), SOLAR_OS_MEMORY_EXTERNAL_PREFERRED, "docs.index");
+        if (packed && solar_os_vm_region_enter(region, 0)) {
+            data = solar_os_vm_region_base(region);
+        } else {
+            solar_os_memory_free(packed);
+            packed = NULL;
+            solar_os_vm_region_destroy(region);
+            region = NULL;
+        }
+    }
+    if (!packed) {
+        packed = solar_os_memory_alloc(sizeof(*packed) + data_bytes, SOLAR_OS_MEMORY_EXTERNAL_RESIDENT,
+                                       "docs.metadata");
+        if (!packed) return; /* Keep the valid index if the optional copy cannot fit. */
+        data = (uint8_t *)(packed + 1);
+    }
+    *packed = *index;
     packed->packed = true;
-    packed->blob = (char *)packed + index_bytes;
+    packed->region = region;
+    packed->pages = (solar_os_manual_page_t *)data;
+    packed->blob = (char *)data + table_bytes;
+    memcpy(packed->pages, index->pages, table_bytes);
     memcpy(packed->blob, index->blob, index->blob_used);
     for (size_t i = 0; i < packed->count; i++) {
         solar_os_manual_page_t *page = &packed->pages[i];
@@ -845,6 +904,7 @@ static void docs_manual_index_pack(docs_manual_index_t **slot)
         for (size_t j = 0; j < sizeof(fields) / sizeof(fields[0]); j++)
             if (*fields[j]) *fields[j] = packed->blob + (*fields[j] - index->blob);
     }
+    solar_os_vm_region_leave(region);
     docs_manual_index_free(index);
     *slot = packed;
 }
@@ -997,6 +1057,7 @@ static esp_err_t docs_build_manual_index(
         return ESP_ERR_NO_MEM;
     }
     index->count = info->index_count;
+    index->pages = (solar_os_manual_page_t *)(index + 1);
 
     docs_index_build_t build = {.index = index};
     size_t visited = 0U;
@@ -1321,26 +1382,6 @@ bool solar_os_docs_manual_index_available(void)
     const bool available = docs_status.available && docs_manual_index != NULL;
     portEXIT_CRITICAL(&docs_lock);
     return available;
-}
-
-size_t solar_os_docs_manual_count(void)
-{
-    portENTER_CRITICAL(&docs_lock);
-    const size_t count = docs_status.available && docs_manual_index != NULL ?
-        docs_manual_index->count : 0U;
-    portEXIT_CRITICAL(&docs_lock);
-    return count;
-}
-
-const solar_os_manual_page_t *solar_os_docs_manual_get(size_t index)
-{
-    portENTER_CRITICAL(&docs_lock);
-    const solar_os_manual_page_t *page =
-        docs_status.available && docs_manual_index != NULL &&
-                index < docs_manual_index->count ?
-            &docs_manual_index->pages[index] : NULL;
-    portEXIT_CRITICAL(&docs_lock);
-    return page;
 }
 
 typedef struct {

@@ -43,18 +43,6 @@ bool solar_os_docs_manual_index_available(void)
     return external_active;
 }
 
-size_t solar_os_docs_manual_count(void)
-{
-    return external_active ?
-        sizeof(external_pages) / sizeof(external_pages[0]) : 0U;
-}
-
-const solar_os_manual_page_t *solar_os_docs_manual_get(size_t index)
-{
-    return external_active && index < solar_os_docs_manual_count() ?
-        &external_pages[index] : NULL;
-}
-
 static unsigned snapshot_pins;
 
 bool solar_os_docs_manual_snapshot_acquire(solar_os_manual_catalog_t *catalog)
@@ -62,7 +50,8 @@ bool solar_os_docs_manual_snapshot_acquire(solar_os_manual_catalog_t *catalog)
     *catalog = (solar_os_manual_catalog_t){0};
     if (!external_active) return false;
     *catalog = (solar_os_manual_catalog_t){
-        .pages = external_pages, .count = solar_os_docs_manual_count(), .pin = &snapshot_pins,
+        .pages = external_pages, .count = sizeof(external_pages) / sizeof(external_pages[0]),
+        .pin = &snapshot_pins,
     };
     snapshot_pins++;
     return true;
@@ -111,7 +100,7 @@ void solar_os_memory_free(void *pointer)
 esp_err_t solar_os_docs_get_status(solar_os_docs_status_t *status)
 {
     *status = (solar_os_docs_status_t){
-        .available = external_active, .page_count = solar_os_docs_manual_count(), .revision = "1234567890123456",
+        .available = external_active, .page_count = external_active ? sizeof(external_pages) / sizeof(external_pages[0]) : 0U, .revision = "1234567890123456",
     };
     return ESP_OK;
 }
@@ -205,17 +194,22 @@ int main(void)
 {
     test_native_manual();
     test_native_catalog();
-    assert(solar_os_manual_count() == 2U);
-    const solar_os_manual_page_t *page = solar_os_manual_find("schedule");
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
+    assert(catalog.count == 2U && snapshot_pins == 1U);
+    const solar_os_manual_page_t *page = solar_os_manual_catalog_find(&catalog, "schedule");
     assert(page == &external_pages[1]);
     assert(strcmp(page->summary, "Fresh schedule routing metadata") == 0);
+    assert(solar_os_manual_exists("schedule") && !solar_os_manual_exists("no-such-topic"));
 
     const solar_os_manual_page_t *matches[2] = {0};
-    assert(solar_os_manual_search("fresh scheduler", matches, 2U) == 1U);
+    assert(solar_os_manual_catalog_search(&catalog, "fresh scheduler", matches, 2U) == 1U);
     assert(matches[0] == &external_pages[1]);
     assert(solar_os_manual_reference_count() == 0U);
+    assert(solar_os_manual_catalog_find(NULL, "schedule") == NULL);
+    assert(solar_os_manual_catalog_search(NULL, "fresh scheduler", matches, 2U) == 0U);
 
-    page = solar_os_manual_find("overview");
+    page = solar_os_manual_catalog_find(&catalog, "overview");
     const char *text = NULL;
     size_t text_len = 0U;
     bool owned = false;
@@ -234,17 +228,21 @@ int main(void)
     assert(solar_os_manual_load_body(page, &text, &text_len, &owned) == ESP_OK);
     assert(!owned && strcmp(text, "embedded body") == 0);
 
+    solar_os_manual_catalog_release(&catalog);
+    assert(snapshot_pins == 0U);
+
     external_active = false;
-    assert(solar_os_manual_count() == solar_os_manual_embedded_count());
-    page = solar_os_manual_find("overview");
+    solar_os_manual_catalog_acquire(false, &catalog);
+    assert(catalog.count == solar_os_manual_embedded_count() && catalog.pin == NULL);
+    page = solar_os_manual_catalog_find(&catalog, "overview");
     assert(page && !strcmp(page->id, "overview") && strcmp(page->title, "Downloaded overview"));
     assert(solar_os_manual_reference_count() == 0U);
-    page = solar_os_manual_find("help");
+    page = solar_os_manual_catalog_find(&catalog, "help");
     assert(solar_os_manual_load_body(page, &text, &text_len, &owned) == ESP_OK);
     assert(!owned && strstr(text, "wifi connect SSID PASSWORD") != NULL);
     assert(strstr(text, "disk mount") != NULL);
     assert(strstr(text, "help update") != NULL);
-    page = solar_os_manual_find("python.network");
+    page = solar_os_manual_catalog_find(&catalog, "python.network");
     assert(page != NULL);
     assert(solar_os_manual_load_body(page, &text, &text_len, &owned) == ESP_OK);
     assert(!owned && strstr(text, "downloadable manual") != NULL);
@@ -252,5 +250,6 @@ int main(void)
     const char *body = text;
     assert(solar_os_manual_load_markdown(page, &text, &text_len, &owned) == ESP_OK);
     assert(!owned && text == body);
+    solar_os_manual_catalog_release(&catalog);
     return 0;
 }
