@@ -98,6 +98,7 @@ usb_service_vbus_test: usb_service_test.c $(ROOT)/src/services/solar_os_usb.c $(
 		-I$(ROOT)/src/board $(filter %.c,$^) -o $@
 
 TARGETS += can_twai_test
+TARGETS += card_detect_test
 TARGETS += doc_memory_test doc_list_test
 TARGETS += paged_array_test
 
@@ -421,9 +422,9 @@ uc8279_expansion_test: uc8279_expansion_test.c $(ROOT)/src/services/solar_os_uc8
 		-I$(ROOT)/src/services -I$(ROOT)/src/drivers -I$(ROOT)/src/board \
 		-I$(ROOT)/components/u8g2/src/clib uc8279_expansion_test.c -o $@
 
-sdmmc_expansion_test: sdmmc_expansion_test.c $(ROOT)/src/services/solar_os_sdmmc.c $(ROOT)/src/services/solar_os_sdmmc_driver.c
+sdmmc_expansion_test: sdmmc_expansion_test.c $(ROOT)/src/services/solar_os_sdmmc.c $(ROOT)/src/services/solar_os_sdmmc_driver.c $(ROOT)/src/services/solar_os_card_detect.c $(wildcard sdmmc_stubs/*.h sdmmc_stubs/*/*.h)
 	$(CC) $(CFLAGS) -D_GNU_SOURCE -include compat.h \
-		-Iexpansion_stubs -I. -I$(ROOT)/include -I$(ROOT)/src/services -I$(ROOT)/src/drivers sdmmc_expansion_test.c -o $@
+		-Isdmmc_stubs -Iexpansion_stubs -I. -I$(ROOT)/include -I$(ROOT)/src/services -I$(ROOT)/src/drivers sdmmc_expansion_test.c $(ROOT)/src/services/solar_os_card_detect.c -o $@
 
 sdspi_expansion_test: sdspi_expansion_test.c $(ROOT)/src/services/solar_os_sdspi.c $(ROOT)/src/services/solar_os_sdspi_driver.c
 	$(CC) $(CFLAGS) -D_GNU_SOURCE -include compat.h \
@@ -1454,6 +1455,10 @@ cl32_keyboard_test: cl32_keyboard_test.c $(ROOT)/src/services/solar_os_cl32_keyb
 	$(CC) $(CFLAGS) -I. -I$(ROOT)/src/services \
 		cl32_keyboard_test.c $(ROOT)/src/services/solar_os_cl32_keyboard.c -o $@
 
+card_detect_test: card_detect_test.c $(ROOT)/src/services/solar_os_card_detect.c $(ROOT)/src/services/solar_os_card_detect.h
+	$(CC) $(CFLAGS) -I. -I$(ROOT)/src/services \
+		card_detect_test.c $(ROOT)/src/services/solar_os_card_detect.c -o $@
+
 battery_service_test battery_service_default_test: override CFLAGS += -DSOLAR_OS_PACKAGE_SERVICE_BATTERY=1
 battery_service_test battery_service_default_test: battery_service_test.c $(ROOT)/src/services/solar_os_battery.c $(ROOT)/src/services/solar_os_battery.h $(ROOT)/src/services/solar_os_battery_trend.c $(ROOT)/src/services/solar_os_battery_trend.h nvs.h freertos/FreeRTOS.h
 battery_service_test battery_service_default_test: $(ROOT)/src/services/solar_os_native_device_providers.c $(ROOT)/src/services/solar_os_native_handles.c
@@ -1776,6 +1781,7 @@ test: $(TARGETS)
 	./input_keymap_layout_test
 	./qemu_input_test
 	./cl32_keyboard_test
+	./card_detect_test
 	./battery_service_test
 	./batmon_job_test
 	./camera_service_test
