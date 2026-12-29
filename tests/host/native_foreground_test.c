@@ -72,6 +72,7 @@ typedef struct {
     int result, exit_code;
     char detail[160];
     int command_storage;
+    int arguments;
     void *gfx, *keys, *pointers, *axes, *presenter, *audio, *console;
 } foreground_state_t;
 static foreground_state_t first, second;
@@ -210,6 +211,7 @@ static bool solar_os_app_memory_swappable(const solar_os_app_t *app) { assert(ap
 static void solar_os_app_memory_pin(const solar_os_app_t *app) { assert(app == &slots[0].app); pinned = true; }
 static const void *solar_os_native_app_memory_service(uint32_t abi, uint32_t size)
 { (void)size; return abi == SOLAR_OS_NATIVE_MEMORY_ABI ? &app_memory_service : NULL; }
+static void solar_os_arguments_clear(int *arguments) { *arguments = 0; }
 #include "foreground.inc"
 static void setup(void) {
     memset(&first, 0, sizeof(first)); memset(&second, 0, sizeof(second));
