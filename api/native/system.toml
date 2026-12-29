@@ -4950,6 +4950,22 @@ review = "51c4b817c05c9049a3c7751ebb01db221e5d54b430a531eb914527c9d9983546"
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
 review = "bce853f307cdd94c30751f133063651bc6c297df152d4fd0d2f739d84ccb9c5b"
 
+[internal.solar_os_vm_swap_sd_mounted]
+reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
+review = "3fb0d738a864e00f32dbdaa794b6daf689339da7795ff2f5e7eea6f6326221bd"
+
+[internal.solar_os_vm_swap_sd_start]
+reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
+review = "118e8e9f3e7fc64fdd792e53bc8415be7379be8e85cd9d090136327c8244ec14"
+
+[internal.solar_os_vm_swap_sd_stop]
+reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
+review = "5774cac3868bca1ce0f1fb7e2b42f2585b2e8444830bc33088b08afd53293539"
+
+[internal.solar_os_vm_swap_sd_unmounting]
+reason = "The SD swap backend serves the memory service and the storage driver; apps never drive swap devices."
+review = "8af67fa9394803057d0706fd0ffe131ac6e3bcfb112a2d4cce099b58425753ea"
+
 [internal.solar_os_vm_swap_set_choice]
 reason = "Swap regions are an OS memory facility; apps reach them only through runtimes such as Python, never through the native ABI."
 review = "ddf7c9f764ed47a3bad01ef1d21489d0db77a88cb2f58f2fc9cf4a6ce8df2fee"

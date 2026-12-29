@@ -69,6 +69,10 @@ typedef struct {
 } sd_card_block_t;
 
 esp_err_t sd_card_init(void);
+/* Raw sectors of the initialized card, for its FatFs volumes and for swap.
+ * Safe from any task. The caller owns the sectors it writes. */
+esp_err_t sd_card_read_sectors(uint32_t sector, void *data, size_t count);
+esp_err_t sd_card_write_sectors(uint32_t sector, const void *data, size_t count);
 esp_err_t sd_card_configure_sdspi(int host, int cs_pin);
 esp_err_t sd_card_clear_sdspi_config(void);
 esp_err_t sd_card_configure_sdmmc(int clk_pin,

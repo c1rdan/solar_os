@@ -860,6 +860,11 @@ label = "Swap on a secondary SPI PSRAM chip"
 category = "System"
 members = ["expansion_psram_swap"]
 
+[groups.vm_swap_sd]
+label = "Swap on the SD card"
+category = "System"
+members = ["service_vm_swap_sd"]
+
 [groups.neopixel]
 label = "NeoPixel output"
 category = "Expansion hardware"
@@ -3032,6 +3037,13 @@ sources = [
   "services/solar_os_vm_heap.c",
 ]
 requires = ["esp_mm", "hal", "esp_timer", "nvs_flash"]
+
+[packages.service_vm_swap_sd]
+label = "service.vm-swap-sd"
+targets = ["esp32s3"]
+depends = ["service_memory_vm"]
+sources = ["services/solar_os_vm_swap_sd.c"]
+requires = ["fatfs", "sdmmc"]
 
 [packages.expansion_psram_swap]
 label = "expansion.psram-swap"
