@@ -16,6 +16,7 @@ description = "The full selection for the Clockwork PicoCalc with an ESP32-S3-Pi
 
 [groups]
 hardware_shell = true
+plumb = true
 usb_hid = true
 filesystem = true
 wifi = true
@@ -65,7 +66,7 @@ ssh = true
 http_client = true
 web_browser = true
 ftp = true
-git = true
+git = false
 telnet = true
 tcp_streams = true
 http_server = true
@@ -106,7 +107,7 @@ sketch = true
 invaders = true
 python = true
 lua = true
-cc = true
+cc = false
 playground = true
 dlp_client = true
 sdmmc = true

@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 import tomllib
 import unittest
 
@@ -30,6 +31,12 @@ class FlavorPackagesTest(unittest.TestCase):
 
     def test_git_requires_wifi_and_psram(self):
         _, _, groups, packages = self.resolve("full")
+        self.assertFalse(packages["app_git"])
+        self.assertNotIn("solaros_git", generate_flavor_config.collect_requires(self.catalog, groups, packages))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "git.toml"
+            path.write_text("[groups]\ngit = true\n")
+            _, _, groups, packages = generate_flavor_config.load_flavor(path, self.catalog)
         self.assertTrue(packages["app_git"])
         for capabilities in ({"wifi", "psram"}, {"wifi"}, {"psram"}, set()):
             with self.subTest(capabilities=capabilities):
@@ -138,7 +145,7 @@ class FlavorPackagesTest(unittest.TestCase):
             # expose a device-only connector without host VBUS.
             eligible = target == "esp32s3" and path.stem not in {
                 "seeed_reterminal_sticky", "thinknode_m9", "seeed_reterminal_e1003",
-                "seeed_reterminal_e1001", "waveshare_esp32_s3_cam",
+                "seeed_reterminal_e1001", "waveshare_esp32_s3_cam", "seeed_xiao_robot",
             }
             with self.subTest(board=path.stem):
                 selected = generate_flavor_config.apply_target_pruning(
@@ -163,7 +170,8 @@ class FlavorPackagesTest(unittest.TestCase):
         _, _, _, compact_packages = self.resolve("writerdeck")
         name, _, groups, packages = self.resolve("classic")
         self.assertEqual(name, "classic")
-        for package in ("app_python", "app_playground", "app_edit", "app_less"):
+        for package in ("app_python", "app_playground", "app_edit", "app_less",
+                        "service_ble", "job_telnetd"):
             with self.subTest(shared=package):
                 self.assertTrue(packages[package])
                 self.assertTrue(compact_packages[package])
@@ -492,6 +500,16 @@ class FlavorPackagesTest(unittest.TestCase):
             self.catalog, groups, packages, set()
         )
         self.assertFalse(unavailable["driver_ds3231"])
+
+    def test_plumb_job_is_an_optional_flavor_group(self):
+        for flavor in ("full", "writerdeck"):
+            _, _, groups, packages = self.resolve(flavor)
+            self.assertTrue(groups["plumb"], flavor)
+            self.assertTrue(packages["job_plumb"], flavor)
+        for flavor in ("core", "classic"):
+            _, _, groups, packages = self.resolve(flavor)
+            self.assertFalse(groups["plumb"], flavor)
+            self.assertFalse(packages["job_plumb"], flavor)
 
     def test_gesture_listener_job_is_part_of_the_core_runtime(self):
         for flavor in ("full", "writerdeck"):
@@ -895,11 +913,11 @@ class FlavorPackagesTest(unittest.TestCase):
         )
         self.assertEqual(
             self.catalog.group_defs["meshcore"].members,
-            ("job_meshcore",),
+            ("service_meshcore",),
         )
         self.assertEqual(
             self.catalog.group_defs["meshcore_ble"].members,
-            ("job_meshcore_ble",),
+            ("service_meshcore_ble",),
         )
         self.assertEqual(
             self.catalog.group_defs["pcm1808"].members,
@@ -1185,8 +1203,7 @@ class FlavorPackagesTest(unittest.TestCase):
             "job_osc",
             "job_pocsag",
             "job_radio_link",
-            "job_meshcore",
-            "job_meshcore_ble",
+            "service_meshcore_ble",
             "app_lua",
             "app_logic",
             "app_synth",
@@ -1445,17 +1462,18 @@ class FlavorPackagesTest(unittest.TestCase):
     ABSENT_PICOCALC_HARDWARE = set("""
         adc_dpad analog_joystick audio_pdm axp2101 battery_adc bhi260ap bmi270
         board_buttons bq25896 bq27220 camera can_twai cardkb charger cvbs cw2017
-        drv2605 drv8830 ds3231 encoder es7243 es8311 esp32_dac ft6336 gc9a01
-        gpio_keys gpio_matrix gt911 handwriting_input ili9341 ili9488 inmp441
-        inputronic_keyboard ip2315 lc709203f lilygo_pager_keyboard lr11xx
-        lsm6ds3trc m5ioe1 m5pm1 max17048 mcp23017 mcp23017_keyboard mgc3130 motor
-        mpu6050 nmea_gnss onewire pca9535 pca9685 pcd8544 pcf85063 pcf8563
-        pcm1808 pcm5102 pcnt_encoder photo pocsag ps2_keyboard ps2_mouse
-        pwm_backlight qmi8658 radio_link radio_scanner rfm69 rfm95 rotary_encoder
-        rx8130 screen_keyboard sdspi servo shtc3 sim7670 spd2010 spd2010_touch
-        spi_dlp ssd1306 ssd1677 ssd1680 ssd1683 ssd1685 ssd2677 st25r3916 st7305
-        st7789 st7796 stc8h_keyboard stream_dlp sx1262 tab5_keyboard tca8418
-        tdeck_keyboard ublox_mia_m10q uc8179 uc8279 vga xl9555 xpt2046
+        drv2605 drv8830 ds3231 encoder es7243 es8311 esp32_dac ft6336 gc9112
+        gc9a01 gpio_keys gpio_matrix gt911 handwriting_input ili9341 ili9488
+        inmp441 inputronic_keyboard ip2315 lc709203f lilygo_pager_keyboard
+        lr11xx lsm6ds3trc m5ioe1 m5pm1 max17048 mcp23017 mcp23017_keyboard
+        mgc3130 motor mpu6050 nmea_gnss onewire pca9535 pca9685 pcd8544 pcf85063
+        pcf8563 pcm1808 pcm5102 pcnt_encoder photo pocsag ps2_keyboard ps2_mouse
+        pwm_backlight pwm_servo qmi8658 radio_link radio_scanner rfm69 rfm95
+        rotary_encoder rx8130 screen_keyboard sdspi servo shtc3 sim7670 spd2010
+        spd2010_touch spi_dlp ssd1306 ssd1677 ssd1680 ssd1683 ssd1685 ssd2677
+        st25r3916 st7305 st7789 st7789_i80 st7796 stc8h_keyboard stream_dlp
+        sx1262 tab5_keyboard tca8418 tdeck_keyboard tdeck_max_keyboard
+        ublox_mia_m10q uc8179 uc8253 uc8279 vga xl9555 xpt2046
     """.split())
 
     def test_full_with_swap_is_full_plus_swap_minus_absent_hardware(self):
@@ -1472,7 +1490,7 @@ class FlavorPackagesTest(unittest.TestCase):
                          {"virtual_memory", "vm_swap_psram", "vm_swap_sd"})
         # The message stores fit because they live in swap regions.
         for package in ("service_messaging", "service_gateway", "app_chat", "service_irc",
-                        "service_sc2", "service_meshcore_common", "job_chatd"):
+                        "service_sc2", "job_chatd"):
             self.assertTrue(packages[package], package)
 
     def test_virtual_memory_is_selected_by_full_with_swap_only(self):

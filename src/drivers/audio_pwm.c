@@ -6,6 +6,7 @@
 #include "driver/ledc.h"
 #include "esp_attr.h"
 #include "esp_check.h"
+#include "esp_idf_version.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
@@ -154,7 +155,11 @@ static void IRAM_ATTR audio_pwm_shaper_step(audio_pwm_shaper_t *sh,
 
 static void IRAM_ATTR audio_pwm_set_duty_q4(ledc_channel_t channel, uint16_t q4)
 {
+#if ESP_IDF_VERSION_MAJOR >= 6
+    ledc_dev_t *hw = LEDC_LL_GET_HW(0);
+#else
     ledc_dev_t *hw = LEDC_LL_GET_HW();
+#endif
     if (hw->channel_group[AUDIO_PWM_MODE]
             .channel[channel]
             .conf1.duty_start) {
