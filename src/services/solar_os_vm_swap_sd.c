@@ -7,6 +7,7 @@
 #include "ff.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "sd_card.h"
 #include "sdmmc_cmd.h"
 #include "solar_os_memory.h"
 #include "solar_os_memory_vm.h"
@@ -42,9 +43,9 @@ static esp_err_t swap_io(bool write, uint32_t offset, uint8_t *data, size_t leng
         const uint32_t sector = swap.first_sector + (offset + (uint32_t)done) / SWAP_SECTOR_BYTES;
         if (write) {
             memcpy(swap.bounce, data + done, chunk);
-            err = sdmmc_write_sectors(swap.card, swap.bounce, sector, chunk / SWAP_SECTOR_BYTES);
+            err = sd_card_write_sectors(sector, swap.bounce, chunk / SWAP_SECTOR_BYTES);
         } else {
-            err = sdmmc_read_sectors(swap.card, swap.bounce, sector, chunk / SWAP_SECTOR_BYTES);
+            err = sd_card_read_sectors(sector, swap.bounce, chunk / SWAP_SECTOR_BYTES);
             if (err == ESP_OK) memcpy(data + done, swap.bounce, chunk);
         }
     }
@@ -64,14 +65,29 @@ static esp_err_t swap_write(void *context, uint32_t offset, const void *data, si
     return swap_io(true, offset, (uint8_t *)data, length);
 }
 
+static void swap_file_path(char *path, size_t size)
+{
+    snprintf(path, size, "%u:/%s", (unsigned)swap.volume, SWAP_FILE_NAME);
+}
+
+/* The swap file is read-only while it exists, so FatFs refuses to delete,
+ * open for writing or truncate it. Otherwise its clusters could go to another
+ * file while swap still writes to them. */
+static void delete_swap_file(void)
+{
+    char path[24];
+    swap_file_path(path, sizeof(path));
+    if (f_chmod(path, 0, AM_RDO) == FR_OK) (void)f_unlink(path);
+}
+
 /* Make the swap file afresh as one contiguous run and find its first sector. */
 static esp_err_t make_swap_file(uint32_t bytes)
 {
     char path[24];
-    snprintf(path, sizeof(path), "%u:/%s", (unsigned)swap.volume, SWAP_FILE_NAME);
+    swap_file_path(path, sizeof(path));
     FIL *file = solar_os_memory_calloc(1, sizeof(*file), SOLAR_OS_MEMORY_INTERNAL_PREFERRED, "vm.sd");
     if (!file) return ESP_ERR_NO_MEM;
-    (void)f_unlink(path);
+    delete_swap_file();
     FRESULT result = f_open(file, path, FA_CREATE_ALWAYS | FA_READ | FA_WRITE);
     if (result == FR_OK) {
         result = f_expand(file, bytes, 1);
@@ -84,8 +100,10 @@ static esp_err_t make_swap_file(uint32_t bytes)
                 swap.sectors = bytes / SWAP_SECTOR_BYTES;
             }
         }
-        (void)f_close(file);
-        if (result != FR_OK) (void)f_unlink(path);
+        const FRESULT closed = f_close(file);
+        if (result == FR_OK) result = closed;
+        if (result == FR_OK) result = f_chmod(path, AM_RDO, AM_RDO);
+        if (result != FR_OK) delete_swap_file();
     }
     solar_os_memory_free(file);
     if (result == FR_OK) return ESP_OK;
@@ -113,6 +131,7 @@ esp_err_t solar_os_vm_swap_sd_start(void)
             .removable = true,
         };
         err = solar_os_vm_swap_attach(&device);
+        if (err != ESP_OK) delete_swap_file();
     }
     if (err != ESP_OK) {
         solar_os_memory_free(swap.bounce);
@@ -133,6 +152,8 @@ static esp_err_t stop(bool force)
     swap.active = false;
     solar_os_memory_free(swap.bounce);
     swap.bounce = NULL;
+    /* A forced stop means that the card is gone. */
+    if (!force) delete_swap_file();
     return ESP_OK;
 }
 
@@ -146,7 +167,8 @@ void solar_os_vm_swap_sd_mounted(uint8_t logical_volume, sdmmc_card_t *card)
     swap.mounted = true;
     swap.volume = logical_volume;
     swap.card = card;
-    (void)solar_os_vm_swap_sd_start();
+    /* A reset or a pulled card leaves the file behind. */
+    if (solar_os_vm_swap_sd_start() != ESP_OK) delete_swap_file();
 }
 
 esp_err_t solar_os_vm_swap_sd_unmounting(void)

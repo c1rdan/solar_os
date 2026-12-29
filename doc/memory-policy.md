@@ -365,6 +365,12 @@ An SD card can be pulled, and its contents with it. A region goes to the card
 only if its owner passed a callback that copes with the loss. All others stay
 in PSRAM when the card is the swap device.
 
+Swap on the card is a read-only file, `/sdcard/.solaros.swap`, written as raw
+sectors. Pressure can start a swap on a task that holds the FatFs lock, so swap
+never waits for FatFs. `sd_card.c` instead runs one card transfer at a time, for
+all volumes and for swap. Card access must go through it, not through the
+`sdmmc_*_sectors()` functions.
+
 Code rarely needs regions directly. There are three ways to use them:
 
 | Use | For | Interface |
