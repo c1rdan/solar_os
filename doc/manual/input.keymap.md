@@ -47,7 +47,12 @@ profile.
 
 `gpio-matrix`, `tca8418`, `inputronic-keyboard`, `lilygo-pager-keyboard`,
 and `t-deck-max-keyboard` register physical
-mapping profiles with modifier, layer, and tap/hold support. Other drivers
+mapping profiles with modifier, layer, and tap/hold support. The PicoCalc
+keyboard (`picocalc-core`) registers a profile whose IDs are the keyboard
+controller's key codes (1 to 255) rather than matrix positions: the controller
+has already applied Shift and the symbol layer, so "a" (97) and "A" (65), or
+Up (181) and Page Up (214), are separate entries. Ctrl is 165, Alt 161, and
+Shift (162, 163) and Caps Lock (193) have entries with no output. Other drivers
 currently appear as `unsupported` until they register a profile. A character
 tap alone does not identify a physical key or provide a real held state.
 

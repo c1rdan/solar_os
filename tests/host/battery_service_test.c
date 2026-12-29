@@ -771,6 +771,27 @@ static void native_provider_lifecycle(void)
     assert(!solar_os_battery_unregister_provider("portable") && !stream_owner && !solar_os_native_handle_count());
 }
 
+static void estimated_voltage_provider(void)
+{
+    /* A gauge that reports only a percentage derives the voltage from it. */
+    const solar_os_battery_provider_t provider = {
+        .read = read_battery,
+        .user = &provider_sample,
+        .voltage_estimated = true,
+    };
+    assert(solar_os_battery_register_provider("estimated", &provider) == ESP_OK);
+    provider_sample = (solar_os_battery_sample_t) {
+        .battery_mv = 4120U,
+        .percent_valid = true,
+        .percent = 100U,
+    };
+    const solar_os_battery_status_t status = read_status();
+    assert(status.percent == 100U && !status.percent_estimated);
+    assert(!status.adc_calibrated && status.voltage_estimated);
+    assert(solar_os_battery_unregister_provider("estimated") == ESP_OK);
+    assert(!solar_os_battery_has_provider());
+}
+
 int main(void)
 {
     solar_os_battery_config_t initial_config;
@@ -817,6 +838,7 @@ int main(void)
     status = read_status();
     assert(status.percent == 73U);
     assert(!status.percent_estimated);
+    assert(status.adc_calibrated && !status.voltage_estimated);
 
     provider_sample.percent = 129U;
     status = read_status();
@@ -865,6 +887,7 @@ int main(void)
     assert(!solar_os_battery_has_provider());
 
     native_provider_lifecycle();
+    estimated_voltage_provider();
     puts("battery service tests: ok");
     return 0;
 }

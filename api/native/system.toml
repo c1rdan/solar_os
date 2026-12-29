@@ -3009,7 +3009,7 @@ review = "ef512e0aec7cf1b0df7d6425928571a51dd7d617e16710e7efa7d5663cc7f3d6"
 
 [internal.solar_os_battery_init]
 reason = "Startup loads battery monitoring policy and registers the scalar battery stream once the board provider is available."
-review = "d86a77fd569873644457fec183207f63974414f3f10643b40fe231b3a17a3c57"
+review = "5e912f14fd61fe2b0c7feaf5122d9c74ed0974c43977bf9d803c4de4e7c16c22"
 
 [internal.solar_os_battery_trend_init]
 reason = "The battery trend sampler initializes its own history on first use."
@@ -3121,11 +3121,19 @@ review = "c9ada75efef8da24e260676606e4ae3c5d8ec5b512fe2776421516833d9597ba"
 
 [internal.solar_os_power_init]
 reason = "Startup configures the board power policy and initializes runtime power state."
-review = "2442ba41e3096841d877b6eea0fd749c71926a3a0e93fbe51a2956fcdb45eb1e"
+review = "96579b19dc96eff21a56fb3ab62cb201f1eae2f6355c410fd80fe25dd8b123f4"
 
 [internal.solar_os_power_poll]
 reason = "The main service loop advances Core power policies and wake transitions."
-review = "0ef0107ce1cf0a450b2a7be49c05c5cc517047d1441d714e56d17bb0f02da6d6"
+review = "c79b2ca7f3c9aa4d55ca3848d22a2a5ee0ecb365ad4051c9e582b1ca69079f8e"
+
+[internal.solar_os_power_key_request]
+reason = "Board drivers report a power button press for the runtime's KEY short-press handling."
+review = "aa60c9451a772ba79cd7b80a82e7403bac24154a4cd523e110f1aa53871f15b7"
+
+[internal.solar_os_power_key_take_request]
+reason = "The main service loop consumes a driver's power button request and runs the KEY short-press action."
+review = "2a505ddaac7d40d4c9e3583fa7471d21766611fbcb57b71eed5b7353100646da"
 
 [internal.solar_os_pwm_init]
 reason = "Boot initializes the Core PWM allocator and board output state."
@@ -3513,31 +3521,31 @@ review = "7b53c0a1c598f10f2f810e086984559a20c9f737cb78ed9632afac271c325df0"
 
 [internal.solar_os_power_apply_runtime_policy]
 reason = "Core power policy and Bluetooth wakeup handling apply the effective ESP-IDF power-management state."
-review = "d8c08e24747ef6dff1f1f856e3afe51cdeda9993a7100d29e2d282cb7edadfc9"
+review = "3963aba3098a8686a01fed938fcdd54756a109050395277a0ab7eed7a3d4a11e"
 
 [internal.solar_os_power_begin_explicit_sleep]
 reason = "The power coordinator prepares the temporary runtime policy before entering an explicit system sleep."
-review = "f33e4b48ab4d54efbadb5d3b1c243d91879cfb60b8c7887c4a94107eebb3bf22"
+review = "ec4c87c1ea07a5d4736cc50cd6149e7f87805930b5b6450aba786ed4971f20dd"
 
 [internal.solar_os_power_end_explicit_sleep]
 reason = "The power coordinator restores the normal runtime policy after explicit sleep or an aborted transition."
-review = "6bf1f09d09c9df7a23896aa475d907249f03ebdc7f46837f74c5a6a28ff3ff91"
+review = "c74c627cbdc253728f76dc008ab0fd292f1a4e04b097e5224f64e2d0f7a76039"
 
 [internal.solar_os_power_begin_suspend]
 reason = "The power coordinator applies suspend policy before it stops display and service work."
-review = "dfa8c09fe2c6c1356426cdd3a576ed85e48e8e958ec060fb35013efd099919bb"
+review = "6871e62e29a0933f4abc669784433c8ce90726f0df45385742292c49d513336f"
 
 [internal.solar_os_power_end_suspend]
 reason = "The power coordinator restores runtime settings before normal session dispatch resumes."
-review = "19fe28a14640a6234770b98c7b94df8d28fe88c49c60d6169d6685d681b7a3d3"
+review = "6eb0b6c9d84f6d3bfc995a0497c759236aa5520f166020e85b5343155b2ed955"
 
 [internal.solar_os_power_note_sleep_enter]
 reason = "The power coordinator records the entry timestamp immediately before the firmware sleep call."
-review = "d3d7ff888bab85b1e685df660f990c2df16bb3b7e448006812bbd81902f43f2b"
+review = "3473750fcbaa2d8d82c1973ca12f9a776c547551f9cc881e403e214dfb3a7f57"
 
 [internal.solar_os_power_note_sleep_exit]
 reason = "The power coordinator records the hardware wake reason and actual sleep outcome for power.status."
-review = "ad96a46939b752de595d7b3f5c13df6e01812433a646869cd046362dea8d422a"
+review = "bfdfcc04a05e49ce38c90a292d878c78612acfbdbef5b9c716a32d863c3ac8d2"
 
 [internal.solar_os_identity_init]
 reason = "Core loads and migrates saved identity before network boot. Reading and setting the identity ensure initialization as needed."
