@@ -99,7 +99,7 @@ usb_service_vbus_test: usb_service_test.c $(ROOT)/src/services/solar_os_usb.c $(
 		-I$(ROOT)/src/board $(filter %.c,$^) -o $@
 
 TARGETS += can_twai_test
-TARGETS += spi_psram_test psram_disk_test
+TARGETS += spi_psram_test psram_disk_test psram_disk_swap_test
 TARGETS += doc_memory_test doc_list_test
 TARGETS += paged_array_test
 
@@ -1468,6 +1468,11 @@ psram_disk_test: psram_disk_test.c $(ROOT)/src/services/solar_os_psram_disk.c $(
 	$(CC) $(CFLAGS) -D_GNU_SOURCE -include compat.h -Ipsram_stubs -I. -I$(ROOT)/include -I$(ROOT)/src -I$(ROOT)/src/services -I$(ROOT)/src/drivers \
 		psram_disk_test.c -o $@
 
+# The same driver in a build with the vm_swap_psram group: the chip becomes swap.
+psram_disk_swap_test: psram_disk_test.c $(ROOT)/src/services/solar_os_psram_disk.c $(ROOT)/src/services/solar_os_psram_disk_driver.c $(ROOT)/src/services/solar_os_psram_disk.h $(ROOT)/src/services/solar_os_psram_swap.h $(ROOT)/src/drivers/spi_psram.h
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -DSOLAR_OS_PACKAGE_EXPANSION_PSRAM_SWAP=1 -DSOLAR_OS_PACKAGE_SERVICE_MEMORY_VM=1 -include compat.h -Ipsram_stubs -I. -I$(ROOT)/include -I$(ROOT)/src -I$(ROOT)/src/services -I$(ROOT)/src/drivers \
+		psram_disk_test.c -o $@
+
 battery_service_test battery_service_default_test: override CFLAGS += -DSOLAR_OS_PACKAGE_SERVICE_BATTERY=1
 battery_service_test battery_service_default_test: battery_service_test.c $(ROOT)/src/services/solar_os_battery.c $(ROOT)/src/services/solar_os_battery.h $(ROOT)/src/services/solar_os_battery_trend.c $(ROOT)/src/services/solar_os_battery_trend.h nvs.h freertos/FreeRTOS.h
 battery_service_test battery_service_default_test: $(ROOT)/src/services/solar_os_native_device_providers.c $(ROOT)/src/services/solar_os_native_handles.c
@@ -1801,6 +1806,7 @@ test: $(TARGETS) $(MANUAL_CATALOG)
 	./cl32_keyboard_test
 	./spi_psram_test
 	./psram_disk_test
+	./psram_disk_swap_test
 	./battery_service_test
 	./batmon_job_test
 	./camera_service_test

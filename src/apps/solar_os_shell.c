@@ -923,7 +923,7 @@ static const char * const gesture_unbind_values[] = {"all"};
 #if SOLAR_OS_PACKAGE_SERVICE_ENGINES
 static const char * const engine_subcommands[] = {"status", "list", "reset"};
 #endif
-static const char * const mem_subcommands[] = {"policy", "reclaim", "compact", "owners"};
+static const char * const mem_subcommands[] = {"policy", "reclaim", "compact", "owners", "swap"};
 #if SOLAR_OS_PACKAGE_SERVICE_NATIVE_MODULES
 static const char * const cc_subcommands[] = {"build", "sdk"};
 static const char * const cc_sdk_subcommands[] = {"list", "show", "export"};

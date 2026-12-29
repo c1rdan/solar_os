@@ -850,6 +850,16 @@ label = "SPI PSRAM RAM disk"
 category = "Expansion hardware"
 members = ["expansion_psram_disk"]
 
+[groups.virtual_memory]
+label = "Virtual memory (swap regions)"
+category = "System"
+members = ["service_memory_vm"]
+
+[groups.vm_swap_psram]
+label = "Swap on a secondary SPI PSRAM chip"
+category = "System"
+members = ["expansion_psram_swap"]
+
 [groups.neopixel]
 label = "NeoPixel output"
 category = "Expansion hardware"
@@ -3008,6 +3018,23 @@ sources = [
 ]
 requires = ["esp_driver_gpio", "esp_driver_sdmmc", "fatfs", "heap", "sdmmc"]
 capabilities = ["expansion_gpio"]
+
+[packages.service_memory_vm]
+label = "service.memory-vm"
+targets = ["esp32s3"]
+sources = [
+  "services/solar_os_memory_vm.c",
+  "services/solar_os_memory_vm_esp32s3.c",
+  "services/solar_os_memory_vm_mmu.c",
+  "services/solar_os_memory_vm_setting.c",
+]
+requires = ["esp_mm", "hal", "esp_timer", "nvs_flash"]
+
+[packages.expansion_psram_swap]
+label = "expansion.psram-swap"
+targets = ["esp32s3"]
+depends = ["service_memory_vm", "expansion_psram_disk"]
+sources = ["services/solar_os_psram_swap.c"]
 
 [packages.expansion_psram_disk]
 label = "expansion.psram-disk"

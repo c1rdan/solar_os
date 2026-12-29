@@ -56,6 +56,9 @@ size_t solar_os_memory_get_owners(solar_os_memory_owner_status_t *owners, size_t
  * pool; the ordinary capability heaps remain available on every target. */
 void solar_os_memory_init(void);
 size_t solar_os_memory_reclaim(void);
+/* Physical pages for swap regions: PSRAM aligned to alignment, from the arena
+ * when it has room. Release with solar_os_memory_free(). */
+void *solar_os_memory_page_run_alloc(size_t bytes, size_t alignment);
 void *solar_os_memory_elf_alloc(size_t bytes);
 void *solar_os_memory_dl_alloc(size_t bytes);
 size_t solar_os_memory_dl_free_bytes(bool external);

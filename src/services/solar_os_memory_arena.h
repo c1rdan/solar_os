@@ -24,6 +24,10 @@ typedef void (*solar_os_memory_arena_visit_fn)(void *user, const void *pointer,
 
 bool solar_os_memory_arena_init(solar_os_memory_arena_t *arena, void *buffer, size_t size);
 void *solar_os_memory_arena_alloc(solar_os_memory_arena_t *arena, size_t size, bool resident);
+/* Like alloc, with the payload on a power-of-two alignment. A leading gap
+ * becomes a free block; resident allocations take the highest fit. */
+void *solar_os_memory_arena_alloc_aligned(solar_os_memory_arena_t *arena, size_t size,
+                                          size_t alignment, bool resident);
 bool solar_os_memory_arena_contains(const solar_os_memory_arena_t *arena, const void *pointer);
 size_t solar_os_memory_arena_size(const solar_os_memory_arena_t *arena, const void *pointer);
 /* Resize without moving. Failure leaves the allocation and contents intact. */
