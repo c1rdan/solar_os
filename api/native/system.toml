@@ -3121,11 +3121,11 @@ review = "c9ada75efef8da24e260676606e4ae3c5d8ec5b512fe2776421516833d9597ba"
 
 [internal.solar_os_power_init]
 reason = "Startup configures the board power policy and initializes runtime power state."
-review = "2442ba41e3096841d877b6eea0fd749c71926a3a0e93fbe51a2956fcdb45eb1e"
+review = "5143f386c1915bc390a07872016597dbeba913014b171cb4c39c4a2922a52e56"
 
 [internal.solar_os_power_poll]
 reason = "The main service loop advances Core power policies and wake transitions."
-review = "0ef0107ce1cf0a450b2a7be49c05c5cc517047d1441d714e56d17bb0f02da6d6"
+review = "d476e5f68b14284841636bcae30a1dbc960c531c1de015c5cd97742aa784f380"
 
 [internal.solar_os_pwm_init]
 reason = "Boot initializes the Core PWM allocator and board output state."
@@ -3513,31 +3513,31 @@ review = "7b53c0a1c598f10f2f810e086984559a20c9f737cb78ed9632afac271c325df0"
 
 [internal.solar_os_power_apply_runtime_policy]
 reason = "Core power policy and Bluetooth wakeup handling apply the effective ESP-IDF power-management state."
-review = "d8c08e24747ef6dff1f1f856e3afe51cdeda9993a7100d29e2d282cb7edadfc9"
+review = "04c9ab76a8680415757340bb67e49ca942c5115a320d87651e419641d7a9d197"
 
 [internal.solar_os_power_begin_explicit_sleep]
 reason = "The power coordinator prepares the temporary runtime policy before entering an explicit system sleep."
-review = "f33e4b48ab4d54efbadb5d3b1c243d91879cfb60b8c7887c4a94107eebb3bf22"
+review = "1b0644ada58f1600ca730cdff2b77deb285a391ff2b8ae54159271b62c7cb600"
 
 [internal.solar_os_power_end_explicit_sleep]
 reason = "The power coordinator restores the normal runtime policy after explicit sleep or an aborted transition."
-review = "6bf1f09d09c9df7a23896aa475d907249f03ebdc7f46837f74c5a6a28ff3ff91"
+review = "efaae796846c4c0c13df0284e294a574906d6db275dc8bf784714bc03595126a"
 
 [internal.solar_os_power_begin_suspend]
 reason = "The power coordinator applies suspend policy before it stops display and service work."
-review = "dfa8c09fe2c6c1356426cdd3a576ed85e48e8e958ec060fb35013efd099919bb"
+review = "f4236e51d55c62b8a118703d17e94f7c9de1d0eb23b63988f5056a09e2faa092"
 
 [internal.solar_os_power_end_suspend]
 reason = "The power coordinator restores runtime settings before normal session dispatch resumes."
-review = "19fe28a14640a6234770b98c7b94df8d28fe88c49c60d6169d6685d681b7a3d3"
+review = "10ecb44d23ac89f7b1ef5684a35faec9e1e5d06c63cc43c6db2a36ba0b763e67"
 
 [internal.solar_os_power_note_sleep_enter]
 reason = "The power coordinator records the entry timestamp immediately before the firmware sleep call."
-review = "d3d7ff888bab85b1e685df660f990c2df16bb3b7e448006812bbd81902f43f2b"
+review = "f3b23ae37aebefbb93dd13b262932f058c5d3c41ac2059167e45b858f89223e2"
 
 [internal.solar_os_power_note_sleep_exit]
 reason = "The power coordinator records the hardware wake reason and actual sleep outcome for power.status."
-review = "ad96a46939b752de595d7b3f5c13df6e01812433a646869cd046362dea8d422a"
+review = "24d6a21992c9fa06d401d9e41d0b325afb8e73d5f789d5dc5b1c4ab84a4c70ce"
 
 [internal.solar_os_identity_init]
 reason = "Core loads and migrates saved identity before network boot. Reading and setting the identity ensure initialization as needed."
