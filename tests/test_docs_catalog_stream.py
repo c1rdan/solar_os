@@ -14,11 +14,11 @@ import subprocess
 import tempfile
 import unittest
 
+from host_cjson import CJSON
 from test_foreground_presenter import production_functions
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "src/services/solar_os_docs.c"
-CJSON = sorted(Path.home().glob(".platformio/packages/framework-espidf*/components/json/cJSON"))
 
 FUNCTIONS = (
     "docs_package_enabled",
@@ -206,7 +206,7 @@ def type_definition(source, name):
     return match.group(0)
 
 
-@unittest.skipUnless(CJSON, "needs the ESP-IDF cJSON sources from PlatformIO")
+@unittest.skipUnless((CJSON / "cJSON.c").is_file(), "needs the cJSON sources from PlatformIO")
 class DocsCatalogStreamTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -239,16 +239,15 @@ class DocsCatalogStreamTest(unittest.TestCase):
                 + defines + "\n" + types + "\n" + fields + "\n"
                 + production_functions(source, FUNCTIONS) + MAIN)
         cls.binary = tmp / "catalog_stream"
-        cjson = CJSON[0]
         subprocess.run(
             ["cc", "-x", "c", "-std=c11", "-Wall", "-Wextra", "-Werror",
              "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
              "-D_GNU_SOURCE", "-include", str(ROOT / "tests/host/compat.h"),
              "-I", str(ROOT / "tests/host"), "-I", str(ROOT / "src"),
              "-I", str(ROOT / "src/services"), "-I", str(ROOT / "include"),
-             "-I", str(cjson),
+             "-I", str(CJSON),
              "-o", str(cls.binary), "-",
-             str(ROOT / "src/services/solar_os_json.c"), str(cjson / "cJSON.c"), "-lm"],
+             str(ROOT / "src/services/solar_os_json.c"), str(CJSON / "cJSON.c"), "-lm"],
             input=code, text=True, check=True)
 
     @classmethod
