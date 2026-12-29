@@ -2953,7 +2953,19 @@ review = "16069e7b3958633fb8bd601262245e25635cccf427653b48f1321ec06c932f5e"
 
 [internal.solar_os_json_init]
 reason = "Core installs allocator hooks for the underlying JSON library. Public JSON entry points initialize the hooks before allocating parser state."
-review = "28563d3a78afa0f2aec8c5871e5d97a85106c7bfa1a224130e6437fc85e6ce9e"
+review = "041b9df8eaa92963f842ca1c22fb8d35a629c6600b852c7c54ac6fe0eb654f2d"
+
+[internal.solar_os_json_parse_object_except_array]
+reason = "The documentation service parses the manual catalog header while leaving its large page array as text."
+review = "bdd15e61efb3cf9df79bc022591413ff3e2b09bfce42e1f1c58d7f6654df4e0d"
+
+[internal.solar_os_json_array_for_each]
+reason = "The documentation service walks manual catalog pages one element at a time to bound parser memory."
+review = "facc2a8bbf08a49b6b12fcce4f2855df636bf9b9161b9ddd344e6bf59467e478"
+
+[internal.solar_os_json_string_value]
+reason = "The documentation service reads catalog strings in place while the parsed element is alive."
+review = "67108f59a8d5270c0c9366cecd11d04e0d02dc8b2ce718c73e1a6e5f42db3461"
 
 [internal.solar_os_schedule_init]
 reason = "Main initializes the schedule database and restores persisted entries before its first poll. Applications add entries through time.schedule.add."
