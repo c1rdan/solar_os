@@ -75,6 +75,11 @@ CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP=y
 # crypto allocations internal while placing large record buffers in PSRAM;
 # boards without PSRAM continue to use internal RAM.
 CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
+# With Wi-Fi and Bluetooth on, core 0 has one interrupt input left. The AES
+# driver takes one on first use and aborts when there is none, for example when
+# a UART shell was opened before joining Wi-Fi. Without its interrupt it waits
+# for the hardware in a loop.
+# CONFIG_MBEDTLS_AES_USE_INTERRUPT is not set
 CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
 CONFIG_FREERTOS_HZ=1000
@@ -122,6 +127,9 @@ CONFIG_BT_NIMBLE_GATT_SERVER=y
 CONFIG_BT_NIMBLE_DYNAMIC_SERVICE=y
 # CONFIG_BT_NIMBLE_ROLE_BROADCASTER is not set
 # CONFIG_BT_NIMBLE_HID_SERVICE is not set
+# The build raises a smaller stack only in a configuration that already exists,
+# so a first build needs the value here.
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3
 # Two native byte channels share the existing host; keep one RX SDU per channel.
 CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=2
