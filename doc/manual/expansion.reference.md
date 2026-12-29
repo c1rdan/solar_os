@@ -361,7 +361,7 @@ built-in display controller at startup and are excluded from this list.
 | `sdmmc` | Native SD/MMC card slot | `clk=<pin> cmd=<pin> d0=<pin>`; optional four-bit set `d1=<pin> d2=<pin> d3=<pin>` and `power=<gpio-or-controller-line> active=<0\|1>` | Built-in slots register as fixed `storage0`; runtime attachments mount removable FAT storage at `/sdcard`. Classic ESP32 uses its native slot-1 pins. An optional power rail cycles off for 80 ms, then on for 120 ms before card initialization (default active high). |
 | `sdspi` | SPI microSD card adapter | `spi=<bus> cs=<pin>` | On boards without built-in SD, mounts removable FAT storage at `/sdcard`; run `disk umount` before detach. |
 | `neopixel` | WS2812/NeoPixel GRB strip | `data=<pin> count=<1..256>` | Claims the data GPIO and registers a named strip for the `neopixel` command and script API. |
-| `audio-pwm` | LEDC PWM mono audio output | `pwm=<pin>` | Claims the PWM GPIO and registers a 16 kHz mono playback device. One instance can be attached. |
+| `audio-pwm` | LEDC PWM audio output | `pwm=<pin>`; optional `pwm_right=<pin>` | Claims the PWM GPIO and registers a 16 kHz playback device. With `pwm_right` the device is stereo, with both channels driven from one carrier timer, and mono sources play on both. One instance can be attached. |
 | `audio-pdm` | PDM microphone input on ESP32-S3 | `i2s=i2s0 clk=<pin> din=<pin>`; optional `power=<gpio-or-controller-line> slot=0\|1` | Registers `<name>.capture` as exclusive 16 kHz, signed 16-bit mono PCM. Power and DMA are enabled on stream open and released on close; slot 0 selects the left microphone channel. Sticky binds `mic0`. |
 | `himax-hx6538` | Himax HX6538 SSCMA JPEG camera | `spi=<bus> cs=<cs>`; optional `ready`, `reset`, `power`, `clock` in kHz | Uses factory firmware to sample JPEGs at camera-reported resolutions. Control lines accept GPIO expanders. See [Himax HX6538 camera](himax-hx6538.md). |
 | `esp32-camera` | DVP camera | `d0=<pin>` through `d7=<pin>`, `vsync=<pin> href=<pin> pclk=<pin> xclk=<pin>`; either `i2c=<bus>` or `siod=<pin> sioc=<pin>`; optional `pwdn=<pin> reset=<pin>` | On ESP32-S3 with PSRAM, claims GPIOs and the DVP capture peripheral. Captures JPEG and, on supported sensors, RGB565. Named SCCB buses can be shared with other devices. Direct-pin SCCB reserves the configured I2C controller. Registers the device name as an exclusive video source. Capture starts on demand. Active owners or leased frames prevent detach. |
@@ -463,8 +463,10 @@ aplay /audio/example.mp3
 runtime-only. Run `audio default auto` to return to the first compatible output.
 Detaching the selected device also returns selection to `auto`.
 
-Do not connect a speaker directly to the GPIO. The pin provides a 3.3 V PWM
-signal centered near 50 percent duty during silence. Use a reconstruction
+Do not connect a speaker directly to the GPIO. While a stream is open the pin
+provides a 3.3 V PWM signal centered near 50 percent duty during silence. It
+fades in from 0 V over 40 ms when a stream opens, fades back out after the last
+sample, and is held low between streams. Use a reconstruction
 low-pass filter, a DC-blocking/coupling stage, and an amplifier suitable for the
 speaker impedance. Keep the board and amplifier grounds common. Stop playback
 before detaching; detach reports busy while the playback stream is open.
