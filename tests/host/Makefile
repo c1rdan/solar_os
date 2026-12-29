@@ -1829,6 +1829,7 @@ test: $(TARGETS) $(MANUAL_CATALOG)
 	./qemu_input_test
 	./cl32_keyboard_test
 	./picocalc_codec_test
+	./picocalc_keymap_test
 	./board_display_brightness_test
 	./card_detect_test
 	./spi_psram_test
