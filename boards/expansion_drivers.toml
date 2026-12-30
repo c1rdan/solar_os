@@ -3412,6 +3412,12 @@ hint = "1..256"
 required = true
 min = 1
 max = 256
+[[drivers.neopixel.bindings]]
+key = "rgb"
+kind = "parameter"
+hint = "0|1"
+min = 0
+max = 1
 
 [drivers.pwm-servo]
 summary = "Hobby servo on a native PWM signal"

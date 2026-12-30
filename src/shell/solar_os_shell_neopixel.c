@@ -52,10 +52,11 @@ static bool print_device(solar_os_shell_io_t *term, const char *name)
             continue;
         }
         solar_os_shell_io_table_printf(term,
-                                 "%s GPIO%d pixels=%u order=GRB\n",
+                                 "%s GPIO%d pixels=%u order=%s\n",
                                  info.name,
                                  info.data_pin,
-                                 (unsigned)info.pixel_count);
+                                 (unsigned)info.pixel_count,
+                                 info.rgb ? "RGB" : "GRB");
         return name != NULL;
     }
     return false;
@@ -95,10 +96,11 @@ void solar_os_shell_cmd_neopixel(solar_os_context_t *ctx, int argc, char **argv)
                 solar_os_neopixel_info_t info;
                 if (solar_os_neopixel_get(i, &info)) {
                     solar_os_shell_io_table_printf(term,
-                                             "%s GPIO%d pixels=%u order=GRB\n",
+                                             "%s GPIO%d pixels=%u order=%s\n",
                                              info.name,
                                              info.data_pin,
-                                             (unsigned)info.pixel_count);
+                                             (unsigned)info.pixel_count,
+                                             info.rgb ? "RGB" : "GRB");
                 }
             }
         }
