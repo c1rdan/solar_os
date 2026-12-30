@@ -299,7 +299,7 @@ notifications share the wake interrupt, so power changes can also wake sleep.
 | F1–F5 | F1–F5. |
 | Shift+F1–F5 | F6–F10. |
 | Hold Ctrl | Ctrl modifier; Ctrl+Left / Right moves one word. |
-| Ctrl+`=` / Ctrl+`-` | Zoom in / out (`Ctrl++` / `Ctrl+-`), with or without Shift. |
+| Ctrl+`=` / Ctrl+`-` | Zoom in / out in apps that support it (`Ctrl++` / `Ctrl+-`), with or without Shift. |
 | Hold Alt | Alt modifier; hold it alone to show the session overlay. |
 | Hold Shift, or Caps Lock | Shifted and capital characters. |
 | Alt+`,` / Alt+`.` | Change the LCD backlight. |
