@@ -18,7 +18,10 @@ typedef struct {
     char name[SOLAR_OS_EXPANSION_DEVICE_NAME_MAX];
     int data_pin;
     size_t pixel_count;
-    uint8_t *grb;
+    /* The LEDs take red before green. Most WS2812 parts take green first. */
+    bool rgb;
+    /* Three bytes per pixel, in the order the LEDs take them. */
+    uint8_t *pixels;
     neopixel_t strip;
 } solar_os_neopixel_device_t;
 
@@ -54,14 +57,28 @@ static solar_os_neopixel_device_t *alloc_device_locked(void)
     return NULL;
 }
 
+static void put_pixel(solar_os_neopixel_device_t *device,
+                      size_t index,
+                      uint8_t red,
+                      uint8_t green,
+                      uint8_t blue)
+{
+    uint8_t *pixel = &device->pixels[index * 3U];
+    pixel[0] = device->rgb ? red : green;
+    pixel[1] = device->rgb ? green : red;
+    pixel[2] = blue;
+}
+
 static esp_err_t parse_bindings(const solar_os_expansion_binding_t *bindings,
                                 size_t binding_count,
                                 int *data_pin,
-                                size_t *pixel_count)
+                                size_t *pixel_count,
+                                bool *rgb)
 {
     bool have_data = false;
     bool have_count = false;
-    if (bindings == NULL || data_pin == NULL || pixel_count == NULL) {
+    bool have_rgb = false;
+    if (bindings == NULL || data_pin == NULL || pixel_count == NULL || rgb == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -77,6 +94,11 @@ static esp_err_t parse_bindings(const solar_os_expansion_binding_t *bindings,
                    binding->value <= (int)SOLAR_OS_NEOPIXEL_MAX_PIXELS) {
             *pixel_count = (size_t)binding->value;
             have_count = true;
+        } else if (binding->kind == SOLAR_OS_EXPANSION_BINDING_PARAMETER &&
+                   strcmp(binding->role, "rgb") == 0 && !have_rgb &&
+                   (binding->value == 0 || binding->value == 1)) {
+            *rgb = binding->value == 1;
+            have_rgb = true;
         } else {
             return ESP_ERR_INVALID_ARG;
         }
@@ -86,7 +108,7 @@ static esp_err_t parse_bindings(const solar_os_expansion_binding_t *bindings,
 
 static esp_err_t show_locked(solar_os_neopixel_device_t *device)
 {
-    return neopixel_write(&device->strip, device->grb, device->pixel_count * 3U);
+    return neopixel_write(&device->strip, device->pixels, device->pixel_count * 3U);
 }
 
 esp_err_t solar_os_neopixel_attach(const char *name,
@@ -95,6 +117,7 @@ esp_err_t solar_os_neopixel_attach(const char *name,
 {
     int data_pin = -1;
     size_t pixel_count = 0;
+    bool rgb = false;
     if (name == NULL || name[0] == '\0' ||
         strnlen(name, SOLAR_OS_EXPANSION_DEVICE_NAME_MAX) >=
             SOLAR_OS_EXPANSION_DEVICE_NAME_MAX) {
@@ -103,7 +126,8 @@ esp_err_t solar_os_neopixel_attach(const char *name,
     ESP_RETURN_ON_ERROR(parse_bindings(bindings,
                                        binding_count,
                                        &data_pin,
-                                       &pixel_count),
+                                       &pixel_count,
+                                       &rgb),
                         TAG,
                         "invalid bindings");
     ESP_RETURN_ON_ERROR(ensure_mutex(), TAG, "mutex allocation failed");
@@ -124,10 +148,10 @@ esp_err_t solar_os_neopixel_attach(const char *name,
     }
     memset(device, 0, sizeof(*device));
     device->data_pin = -1;
-    device->grb = heap_caps_calloc(pixel_count,
+    device->pixels = heap_caps_calloc(pixel_count,
                                    3U,
                                    MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (device->grb == NULL) {
+    if (device->pixels == NULL) {
         ret = ESP_ERR_NO_MEM;
         goto fail;
     }
@@ -137,6 +161,7 @@ esp_err_t solar_os_neopixel_attach(const char *name,
     }
     device->data_pin = data_pin;
     device->pixel_count = pixel_count;
+    device->rgb = rgb;
     strlcpy(device->name, name, sizeof(device->name));
     device->active = true;
     ret = show_locked(device);
@@ -150,7 +175,7 @@ esp_err_t solar_os_neopixel_attach(const char *name,
 fail:
     if (device != NULL) {
         neopixel_deinit(&device->strip);
-        free(device->grb);
+        free(device->pixels);
         memset(device, 0, sizeof(*device));
         device->data_pin = -1;
     }
@@ -171,14 +196,14 @@ esp_err_t solar_os_neopixel_detach(const char *name)
         return ESP_ERR_NOT_FOUND;
     }
 
-    memset(device->grb, 0, device->pixel_count * 3U);
+    memset(device->pixels, 0, device->pixel_count * 3U);
     const esp_err_t clear_ret = show_locked(device);
     if (clear_ret != ESP_OK) {
         ESP_LOGW(TAG, "%s clear before detach failed: %s",
                  device->name, esp_err_to_name(clear_ret));
     }
     neopixel_deinit(&device->strip);
-    free(device->grb);
+    free(device->pixels);
     memset(device, 0, sizeof(*device));
     device->data_pin = -1;
     xSemaphoreGive(devices_mutex);
@@ -216,6 +241,7 @@ bool solar_os_neopixel_get(size_t index, solar_os_neopixel_info_t *info)
             strlcpy(info->name, devices[i].name, sizeof(info->name));
             info->data_pin = devices[i].data_pin;
             info->pixel_count = devices[i].pixel_count;
+            info->rgb = devices[i].rgb;
             found = true;
             break;
         }
@@ -239,9 +265,7 @@ esp_err_t solar_os_neopixel_set(const char *name,
         xSemaphoreGive(devices_mutex);
         return device == NULL ? ESP_ERR_NOT_FOUND : ESP_ERR_INVALID_ARG;
     }
-    device->grb[index * 3U] = green;
-    device->grb[index * 3U + 1U] = red;
-    device->grb[index * 3U + 2U] = blue;
+    put_pixel(device, index, red, green, blue);
     xSemaphoreGive(devices_mutex);
     return ESP_OK;
 }
@@ -261,9 +285,7 @@ esp_err_t solar_os_neopixel_fill(const char *name,
         return ESP_ERR_NOT_FOUND;
     }
     for (size_t i = 0; i < device->pixel_count; i++) {
-        device->grb[i * 3U] = green;
-        device->grb[i * 3U + 1U] = red;
-        device->grb[i * 3U + 2U] = blue;
+        put_pixel(device, i, red, green, blue);
     }
     xSemaphoreGive(devices_mutex);
     return ESP_OK;
@@ -292,7 +314,7 @@ esp_err_t solar_os_neopixel_clear(const char *name)
         xSemaphoreGive(devices_mutex);
         return ESP_ERR_NOT_FOUND;
     }
-    memset(device->grb, 0, device->pixel_count * 3U);
+    memset(device->pixels, 0, device->pixel_count * 3U);
     const esp_err_t ret = show_locked(device);
     xSemaphoreGive(devices_mutex);
     return ret;

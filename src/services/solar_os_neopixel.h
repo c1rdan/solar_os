@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -12,6 +13,7 @@ typedef struct {
     char name[SOLAR_OS_EXPANSION_DEVICE_NAME_MAX];
     int data_pin;
     size_t pixel_count;
+    bool rgb;
 } solar_os_neopixel_info_t;
 
 esp_err_t solar_os_neopixel_attach(const char *name,

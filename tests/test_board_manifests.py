@@ -898,7 +898,8 @@ class BoardManifestTest(unittest.TestCase):
         self.assertEqual(devices["audio0"]["driver"], "audio-pwm")
         self.assertEqual(devices["audio0"]["bindings"], {"pwm": 7, "pwm_right": 8})
         self.assertEqual(devices["pixels0"]["driver"], "neopixel")
-        self.assertEqual(devices["pixels0"]["bindings"], {"data": 21, "count": 1})
+        # This module's LED takes red before green.
+        self.assertEqual(devices["pixels0"]["bindings"], {"data": 21, "count": 1, "rgb": 1})
         # The keyboard/power controller is the board's only keyboard and its
         # power-off provider.
         self.assertEqual(devices["core0"]["bindings"], {"i2c": "i2c0", "addr": 0x1f})
