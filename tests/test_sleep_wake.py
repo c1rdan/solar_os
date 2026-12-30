@@ -22,7 +22,8 @@ class SleepWakeTest(unittest.TestCase):
             "configure_rtc_wakeup",
             "sleep_wake_configure_gpio", "sleep_wake_restore_gpio",
             "wait_sleep_wake_released_stable", "show_power_splash", "enter_suspend",
-            "maybe_exit_suspend_for_input", "enter_sleep",
+            "maybe_exit_suspend_for_input", "exit_suspend", "enter_sleep",
+            "enter_light_sleep", "maybe_enter_idle_sleep",
         ))
         for board_id in ("cl_32", "solar_term", "seeed_sensecap_watcher"):
             with self.subTest(board=board_id), tempfile.TemporaryDirectory() as tmp:

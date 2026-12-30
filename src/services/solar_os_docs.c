@@ -19,6 +19,7 @@
 #include "solar_os_log.h"
 #include "solar_os_manual.h"
 #include "solar_os_memory.h"
+#include "solar_os_memory_vm.h"
 #include "solar_os_ota.h"
 #include "solar_os_ota_key.h"
 #include "solar_os_storage.h"
@@ -62,21 +63,38 @@ typedef struct {
     char archive_path[32];
     char archive_sha[SOLAR_OS_CRYPTO_SHA256_HEX_LEN];
     uint32_t archive_size;
+    size_t index_count; /* pages this flavor uses */
+    size_t index_bytes; /* their text in the runtime index */
 } docs_catalog_t;
+
+/* The catalog's "pages" array, inside the signed catalog text. As one cJSON
+ * tree it needs more than 1 MB (about 11,000 small allocations), more than a
+ * 2 MB PSRAM board has free, so the pages are parsed one at a time. */
+typedef struct {
+    const char *json;
+    size_t len;
+} docs_pages_t;
 
 typedef struct {
     size_t count;
     size_t blob_used;
     char *blob;
+    size_t blob_size;
     size_t readers;
     bool packed, attached;
-    solar_os_manual_page_t pages[];
+    /* A packed index may keep its pages and strings in a swap region, which
+     * readers enter for as long as they hold a snapshot. This header stays in
+     * ordinary memory, so it can be read while the region is swapped out. */
+    solar_os_vm_region_t *region;
+    solar_os_manual_page_t *pages;
 } docs_manual_index_t;
 
 static esp_err_t docs_validate_catalog_pages(
-    const solar_os_json_value_t *pages,
-    size_t page_count,
+    const docs_pages_t *pages,
+    docs_catalog_t *info,
     bool require_embedded_pages);
+static esp_err_t docs_manual_page_bytes(const solar_os_json_value_t *page,
+                                        size_t *bytes);
 
 static bool docs_package_enabled(const char *package_id)
 {
@@ -130,25 +148,41 @@ static esp_err_t docs_catalog_page_applies(
     return ESP_OK;
 }
 
+/* Longest a manual reader waits for a swapped-out index to come back. */
+#define DOCS_INDEX_SWAP_IN_WAIT_MS 3000U
+
 static portMUX_TYPE docs_lock = portMUX_INITIALIZER_UNLOCKED;
 static solar_os_docs_status_t docs_status;
 static uint64_t docs_generation;
 static docs_manual_index_t *docs_manual_index;
-static docs_manual_index_t *docs_manual_retired_index;
 
 static void docs_manual_index_free(docs_manual_index_t *index)
 {
     if (index != NULL) {
         if (!index->packed) solar_os_memory_free(index->blob);
+        /* Never touches the region, so it is safe while swapped out. */
+        solar_os_vm_region_destroy(index->region);
         solar_os_memory_free(index);
     }
+}
+
+/* The swap device went away with the index swapped out on it. */
+static void docs_manual_index_lost(solar_os_vm_region_t *region, void *user)
+{
+    (void)user;
+    portENTER_CRITICAL(&docs_lock);
+    if (docs_manual_index && docs_manual_index->region == region) {
+        docs_status.available = false;
+        strlcpy(docs_status.last_error, "manual index lost with its swap device; restart to reload",
+                sizeof(docs_status.last_error));
+    }
+    portEXIT_CRITICAL(&docs_lock);
 }
 
 static void docs_manual_index_replace(docs_manual_index_t *replacement)
 {
     portENTER_CRITICAL(&docs_lock);
-    docs_manual_index_t *expired = docs_manual_retired_index;
-    docs_manual_retired_index = docs_manual_index;
+    docs_manual_index_t *expired = docs_manual_index;
     docs_manual_index = replacement;
     if (replacement) replacement->attached = true;
     if (expired) {
@@ -157,9 +191,18 @@ static void docs_manual_index_replace(docs_manual_index_t *replacement)
     }
     portEXIT_CRITICAL(&docs_lock);
 
-    /* Keep the preceding generation for callers of the legacy pointer API.
-     * Explicit snapshots can outlive any number of catalog updates. */
+    /* Every reader holds a snapshot, so the replaced generation goes now, or
+     * when its last snapshot is released. */
     docs_manual_index_free(expired);
+}
+
+static void docs_manual_index_unpin(docs_manual_index_t *index)
+{
+    portENTER_CRITICAL(&docs_lock);
+    index->readers--;
+    const bool expired = !index->readers && !index->attached;
+    portEXIT_CRITICAL(&docs_lock);
+    if (expired) docs_manual_index_free(index);
 }
 
 bool solar_os_docs_manual_snapshot_acquire(solar_os_manual_catalog_t *catalog)
@@ -170,10 +213,19 @@ bool solar_os_docs_manual_snapshot_acquire(solar_os_manual_catalog_t *catalog)
     docs_manual_index_t *index = docs_status.available ? docs_manual_index : NULL;
     if (index && index->readers < SIZE_MAX) {
         index->readers++;
-        *catalog = (solar_os_manual_catalog_t){.pages = index->pages, .count = index->count, .pin = index};
+    } else {
+        index = NULL;
     }
     portEXIT_CRITICAL(&docs_lock);
-    return catalog->pin != NULL;
+    if (!index) return false;
+    /* Outside the lock: bringing a swapped index back can take a while, and
+     * when PSRAM stays full a reader gives up rather than hang. */
+    if (!solar_os_vm_region_enter(index->region, DOCS_INDEX_SWAP_IN_WAIT_MS)) {
+        docs_manual_index_unpin(index);
+        return false;
+    }
+    *catalog = (solar_os_manual_catalog_t){.pages = index->pages, .count = index->count, .pin = index};
+    return true;
 }
 
 void solar_os_docs_manual_snapshot_release(solar_os_manual_catalog_t *catalog)
@@ -181,11 +233,8 @@ void solar_os_docs_manual_snapshot_release(solar_os_manual_catalog_t *catalog)
     if (!catalog || !catalog->pin) return;
     docs_manual_index_t *index = catalog->pin;
     *catalog = (solar_os_manual_catalog_t){0};
-    portENTER_CRITICAL(&docs_lock);
-    index->readers--;
-    const bool expired = !index->readers && !index->attached;
-    portEXIT_CRITICAL(&docs_lock);
-    if (expired) docs_manual_index_free(index);
+    solar_os_vm_region_leave(index->region);
+    docs_manual_index_unpin(index);
 }
 
 static void docs_report_progress(solar_os_docs_progress_fn callback,
@@ -506,22 +555,34 @@ static esp_err_t docs_verify_signature(const char *catalog,
     return err;
 }
 
+/* On success, pages points into catalog, which must outlive it. */
 static esp_err_t docs_parse_catalog(const char *catalog,
                                     size_t catalog_len,
-                                    solar_os_json_doc_t **document,
+                                    docs_pages_t *pages,
                                     docs_catalog_t *info,
                                     bool require_current_version)
 {
-    if (catalog == NULL || document == NULL || info == NULL) {
+    if (catalog == NULL || pages == NULL || info == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    *document = NULL;
+    *pages = (docs_pages_t){0};
     memset(info, 0, sizeof(*info));
-    esp_err_t err = solar_os_json_parse(catalog, catalog_len, document);
+    solar_os_json_doc_t *document = NULL;
+    const char *pages_json = NULL;
+    size_t pages_len = 0U;
+    esp_err_t err = solar_os_json_parse_object_except_array(catalog,
+                                                            catalog_len,
+                                                            "pages",
+                                                            &document,
+                                                            &pages_json,
+                                                            &pages_len);
+    if (err == ESP_ERR_NOT_FOUND) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
     if (err != ESP_OK) {
         return err;
     }
-    const solar_os_json_value_t *root = solar_os_json_root(*document);
+    const solar_os_json_value_t *root = solar_os_json_root(document);
     char schema[32];
     uint32_t schema_version = 0U;
     err = solar_os_json_get_path_string(root, "schema", schema, sizeof(schema));
@@ -558,8 +619,7 @@ static esp_err_t docs_parse_catalog(const char *catalog,
                                             "archive.size",
                                             &info->archive_size);
     }
-    const solar_os_json_value_t *pages =
-        err == ESP_OK ? solar_os_json_object_get(root, "pages") : NULL;
+    solar_os_json_free(document);
     if (err != ESP_OK || strcmp(schema, DOCS_SCHEMA) != 0 ||
         schema_version != DOCS_SCHEMA_VERSION ||
         info->firmware_version[0] == '\0' ||
@@ -569,29 +629,28 @@ static esp_err_t docs_parse_catalog(const char *catalog,
         strcmp(info->archive_path, DOCS_ARCHIVE_FILE) != 0 ||
         !solar_os_crypto_sha256_hex_is_valid(info->archive_sha) ||
         info->archive_size == 0U ||
-        info->archive_size > DOCS_ARCHIVE_MAX ||
-        !solar_os_json_is_array(pages)) {
-        solar_os_json_free(*document);
-        *document = NULL;
+        info->archive_size > DOCS_ARCHIVE_MAX) {
         return ESP_ERR_INVALID_RESPONSE;
     }
-    info->page_count = solar_os_json_array_size(pages);
-    if (info->page_count == 0U ||
+    const docs_pages_t parsed = {.json = pages_json, .len = pages_len};
+    err = solar_os_json_array_for_each(parsed.json,
+                                       parsed.len,
+                                       NULL,
+                                       NULL,
+                                       &info->page_count);
+    if (err != ESP_OK || info->page_count == 0U ||
         (require_current_version &&
          info->page_count < solar_os_manual_embedded_count()) ||
         info->page_count > SOLAR_OS_DOCS_PAGE_COUNT_MAX) {
-        solar_os_json_free(*document);
-        *document = NULL;
         return ESP_ERR_INVALID_RESPONSE;
     }
-    err = docs_validate_catalog_pages(pages,
-                                      info->page_count,
+    err = docs_validate_catalog_pages(&parsed,
+                                      info,
                                       require_current_version);
     if (err != ESP_OK) {
-        solar_os_json_free(*document);
-        *document = NULL;
         return err;
     }
+    *pages = parsed;
     return ESP_OK;
 }
 
@@ -628,6 +687,56 @@ static esp_err_t docs_page_metadata(const solar_os_json_value_t *page,
     return ESP_OK;
 }
 
+typedef char docs_page_id_t[64];
+
+typedef struct {
+    docs_page_id_t *ids;
+    size_t capacity;
+    docs_catalog_t *info;
+} docs_page_ids_t;
+
+static esp_err_t docs_validate_catalog_page(const solar_os_json_value_t *page,
+                                            size_t index,
+                                            bool *stop,
+                                            void *user)
+{
+    (void)stop;
+    docs_page_ids_t *ids = user;
+    if (index >= ids->capacity) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    char relative[80];
+    char sha[SOLAR_OS_CRYPTO_SHA256_HEX_LEN];
+    uint32_t expected_size = 0U;
+    esp_err_t err = docs_page_metadata(page,
+                                       ids->ids[index],
+                                       sizeof(ids->ids[index]),
+                                       relative,
+                                       sizeof(relative),
+                                       sha,
+                                       &expected_size);
+    if (err != ESP_OK) {
+        return err;
+    }
+    bool applies = false;
+    err = docs_catalog_page_applies(page, &applies);
+    if (err != ESP_OK) {
+        return err;
+    }
+    /* Size the runtime index while validating, so building it takes a
+     * single pass over the pages. */
+    if (applies) {
+        size_t bytes = 0U;
+        err = docs_manual_page_bytes(page, &bytes);
+        if (err != ESP_OK) {
+            return err;
+        }
+        ids->info->index_count++;
+        ids->info->index_bytes += bytes;
+    }
+    return ESP_OK;
+}
+
 /* Validate IDs once, then compare the compact sorted set. Repeated indexed
  * lookups into a linked JSON array made duplicate detection cubic in pages. */
 static int docs_compare_page_ids(const void *first, const void *second)
@@ -636,48 +745,57 @@ static int docs_compare_page_ids(const void *first, const void *second)
 }
 
 static esp_err_t docs_validate_catalog_pages(
-    const solar_os_json_value_t *pages,
-    size_t page_count,
+    const docs_pages_t *pages,
+    docs_catalog_t *info,
     bool require_embedded_pages)
 {
+    const size_t page_count = info->page_count;
+    info->index_count = 0U;
+    info->index_bytes = 0U;
     if (page_count == 0U || page_count > SOLAR_OS_DOCS_PAGE_COUNT_MAX) {
         return ESP_ERR_INVALID_RESPONSE;
     }
-    char (*ids)[64] = solar_os_memory_calloc(page_count, sizeof(*ids),
-        SOLAR_OS_MEMORY_EXTERNAL_REQUIRED, "docs.validation");
-    if (ids == NULL) return ESP_ERR_NO_MEM;
-    esp_err_t err = ESP_OK;
-    for (size_t i = 0U; i < page_count; i++) {
-        const solar_os_json_value_t *page = solar_os_json_array_get(pages, i);
-        char relative[80];
-        char sha[SOLAR_OS_CRYPTO_SHA256_HEX_LEN];
-        uint32_t expected_size = 0U;
-        err = docs_page_metadata(page, ids[i], sizeof(ids[i]), relative,
-                                 sizeof(relative), sha, &expected_size);
-        if (err != ESP_OK) goto done;
-        bool applies = false;
-        err = docs_catalog_page_applies(page, &applies);
-        if (err != ESP_OK) goto done;
+    docs_page_ids_t ids = {
+        .ids = solar_os_memory_alloc(page_count * sizeof(docs_page_id_t),
+                                     SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
+                                     "docs.ids"),
+        .capacity = page_count,
+        .info = info,
+    };
+    if (ids.ids == NULL) {
+        return ESP_ERR_NO_MEM;
     }
-    qsort(ids, page_count, sizeof(*ids), docs_compare_page_ids);
-    for (size_t i = 1U; i < page_count; i++) {
-        if (strcmp(ids[i - 1U], ids[i]) == 0) {
-            err = ESP_ERR_INVALID_RESPONSE;
-            goto done;
+    size_t visited = 0U;
+    esp_err_t err = solar_os_json_array_for_each(pages->json,
+                                                 pages->len,
+                                                 docs_validate_catalog_page,
+                                                 &ids,
+                                                 &visited);
+    if (err == ESP_OK && visited != page_count) {
+        err = ESP_ERR_INVALID_RESPONSE;
+    }
+    if (err == ESP_OK) {
+        qsort(ids.ids, page_count, sizeof(*ids.ids), docs_compare_page_ids);
+        for (size_t i = 1U; i < page_count; i++) {
+            if (strcmp(ids.ids[i - 1U], ids.ids[i]) == 0) {
+                err = ESP_ERR_INVALID_RESPONSE;
+                break;
+            }
         }
     }
     for (size_t topic = 0U;
-         require_embedded_pages && topic < solar_os_manual_embedded_count();
+         err == ESP_OK && require_embedded_pages &&
+         topic < solar_os_manual_embedded_count();
          topic++) {
-        const solar_os_manual_page_t *manual = solar_os_manual_embedded_get(topic);
-        if (manual == NULL || bsearch(manual->id, ids, page_count, sizeof(*ids),
-                                     docs_compare_page_ids) == NULL) {
+        const solar_os_manual_page_t *manual =
+            solar_os_manual_embedded_get(topic);
+        if (manual == NULL ||
+            bsearch(manual->id, ids.ids, page_count, sizeof(*ids.ids),
+                    docs_compare_page_ids) == NULL) {
             err = ESP_ERR_INVALID_RESPONSE;
-            goto done;
         }
     }
-done:
-    solar_os_memory_free(ids);
+    solar_os_memory_free(ids.ids);
     return err;
 }
 
@@ -687,11 +805,11 @@ static esp_err_t docs_manual_copy_string(
     const char *name,
     const char **result)
 {
-    if (index->blob_used >= DOCS_CATALOG_MAX) {
+    if (index->blob_used >= index->blob_size) {
         return ESP_ERR_INVALID_SIZE;
     }
     char *destination = index->blob + index->blob_used;
-    const size_t remaining = DOCS_CATALOG_MAX - index->blob_used;
+    const size_t remaining = index->blob_size - index->blob_used;
     const solar_os_json_value_t *value = solar_os_json_object_get(page, name);
     esp_err_t err = solar_os_json_get_string(value, destination, remaining);
     if (err != ESP_OK) {
@@ -709,17 +827,17 @@ static esp_err_t docs_manual_copy_string_array(
     const char **result)
 {
     const solar_os_json_value_t *values = solar_os_json_object_get(page, name);
-    if (!solar_os_json_is_array(values) || index->blob_used >= DOCS_CATALOG_MAX) {
+    if (!solar_os_json_is_array(values) || index->blob_used >= index->blob_size) {
         return ESP_ERR_INVALID_RESPONSE;
     }
     char *destination = index->blob + index->blob_used;
     size_t written = 0U;
     const size_t count = solar_os_json_array_size(values);
     for (size_t i = 0U; i < count; i++) {
-        if (index->blob_used + written >= DOCS_CATALOG_MAX) {
+        if (index->blob_used + written >= index->blob_size) {
             return ESP_ERR_INVALID_SIZE;
         }
-        const size_t remaining = DOCS_CATALOG_MAX - index->blob_used - written;
+        const size_t remaining = index->blob_size - index->blob_used - written;
         esp_err_t err = solar_os_json_get_string(
             solar_os_json_array_get(values, i),
             destination + written,
@@ -729,13 +847,13 @@ static esp_err_t docs_manual_copy_string_array(
         }
         written += strlen(destination + written);
         if (i + 1U < count) {
-            if (index->blob_used + written + 1U >= DOCS_CATALOG_MAX) {
+            if (index->blob_used + written + 1U >= index->blob_size) {
                 return ESP_ERR_INVALID_SIZE;
             }
             destination[written++] = '\n';
         }
     }
-    if (index->blob_used + written >= DOCS_CATALOG_MAX) {
+    if (index->blob_used + written >= index->blob_size) {
         return ESP_ERR_INVALID_SIZE;
     }
     destination[written] = '\0';
@@ -747,13 +865,36 @@ static esp_err_t docs_manual_copy_string_array(
 static void docs_manual_index_pack(docs_manual_index_t **slot)
 {
     docs_manual_index_t *index = *slot;
-    size_t index_bytes = sizeof(*index) + index->count * sizeof(index->pages[0]);
-    docs_manual_index_t *packed = solar_os_memory_alloc(index_bytes + index->blob_used,
-        SOLAR_OS_MEMORY_EXTERNAL_RESIDENT, "docs.metadata");
-    if (!packed) return; /* Keep the valid index if the optional copy cannot fit. */
-    memcpy(packed, index, index_bytes);
+    const size_t table_bytes = index->count * sizeof(index->pages[0]);
+    const size_t data_bytes = table_bytes + index->blob_used;
+    /* Where swap regions exist, the index can move to swap while no one reads
+     * it; elsewhere it is one resident block, as before. */
+    solar_os_vm_region_t *region = solar_os_vm_region_create(data_bytes, "docs", docs_manual_index_lost, NULL);
+    docs_manual_index_t *packed = NULL;
+    uint8_t *data = NULL;
+    if (region) {
+        packed = solar_os_memory_alloc(sizeof(*packed), SOLAR_OS_MEMORY_EXTERNAL_PREFERRED, "docs.index");
+        if (packed && solar_os_vm_region_enter(region, 0)) {
+            data = solar_os_vm_region_base(region);
+        } else {
+            solar_os_memory_free(packed);
+            packed = NULL;
+            solar_os_vm_region_destroy(region);
+            region = NULL;
+        }
+    }
+    if (!packed) {
+        packed = solar_os_memory_alloc(sizeof(*packed) + data_bytes, SOLAR_OS_MEMORY_EXTERNAL_RESIDENT,
+                                       "docs.metadata");
+        if (!packed) return; /* Keep the valid index if the optional copy cannot fit. */
+        data = (uint8_t *)(packed + 1);
+    }
+    *packed = *index;
     packed->packed = true;
-    packed->blob = (char *)packed + index_bytes;
+    packed->region = region;
+    packed->pages = (solar_os_manual_page_t *)data;
+    packed->blob = (char *)data + table_bytes;
+    memcpy(packed->pages, index->pages, table_bytes);
     memcpy(packed->blob, index->blob, index->blob_used);
     for (size_t i = 0; i < packed->count; i++) {
         solar_os_manual_page_t *page = &packed->pages[i];
@@ -763,124 +904,173 @@ static void docs_manual_index_pack(docs_manual_index_t **slot)
         for (size_t j = 0; j < sizeof(fields) / sizeof(fields[0]); j++)
             if (*fields[j]) *fields[j] = packed->blob + (*fields[j] - index->blob);
     }
+    solar_os_vm_region_leave(region);
     docs_manual_index_free(index);
     *slot = packed;
 }
 
+static const char *const docs_manual_string_fields[] = {
+    "id", "title", "section", "section_title", "summary", "keywords", "reference",
+};
+
+/* The bytes docs_manual_index_page() copies for one page. */
+static esp_err_t docs_manual_page_bytes(const solar_os_json_value_t *page,
+                                        size_t *bytes)
+{
+    size_t total = 0U;
+    for (size_t i = 0U;
+         i < sizeof(docs_manual_string_fields) / sizeof(docs_manual_string_fields[0]);
+         i++) {
+        const char *text = solar_os_json_string_value(
+            solar_os_json_object_get(page, docs_manual_string_fields[i]));
+        if (text == NULL) {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        total += strlen(text) + 1U;
+    }
+    const solar_os_json_value_t *aliases = solar_os_json_object_get(page, "aliases");
+    if (!solar_os_json_is_array(aliases)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    const size_t count = solar_os_json_array_size(aliases);
+    for (size_t i = 0U; i < count; i++) {
+        const char *text =
+            solar_os_json_string_value(solar_os_json_array_get(aliases, i));
+        if (text == NULL) {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        total += strlen(text);
+    }
+    /* Aliases are joined with newlines and end with one NUL. */
+    *bytes = total + (count > 0U ? count : 1U);
+    return ESP_OK;
+}
+
+typedef struct {
+    docs_manual_index_t *index;
+    size_t topic;
+} docs_index_build_t;
+
+static esp_err_t docs_manual_index_page(const solar_os_json_value_t *catalog_page,
+                                        size_t page_index,
+                                        bool *stop,
+                                        void *user)
+{
+    (void)page_index;
+    (void)stop;
+    docs_index_build_t *build = user;
+    bool applies = false;
+    esp_err_t err = docs_catalog_page_applies(catalog_page, &applies);
+    if (err != ESP_OK || !applies) {
+        return err;
+    }
+    docs_manual_index_t *index = build->index;
+    if (build->topic >= index->count) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    solar_os_manual_page_t *page = &index->pages[build->topic++];
+    err = docs_manual_copy_string(index, catalog_page, "id", &page->id);
+    if (err != ESP_OK) {
+        return err;
+    }
+    const solar_os_manual_page_t *embedded = NULL;
+    for (size_t embedded_index = 0U;
+         embedded_index < solar_os_manual_embedded_count();
+         embedded_index++) {
+        const solar_os_manual_page_t *candidate =
+            solar_os_manual_embedded_get(embedded_index);
+        if (candidate != NULL && strcmp(candidate->id, page->id) == 0) {
+            embedded = candidate;
+            break;
+        }
+    }
+    page->body = embedded != NULL ? embedded->body : NULL;
+    page->markdown = embedded != NULL ? embedded->markdown : NULL;
+    err = docs_manual_copy_string(index,
+                                  catalog_page,
+                                  "title",
+                                  &page->title);
+    if (err == ESP_OK) {
+        err = docs_manual_copy_string(index,
+                                      catalog_page,
+                                      "section",
+                                      &page->section);
+    }
+    if (err == ESP_OK) {
+        err = docs_manual_copy_string(index,
+                                      catalog_page,
+                                      "section_title",
+                                      &page->section_title);
+    }
+    if (err == ESP_OK) {
+        err = docs_manual_copy_string(index,
+                                      catalog_page,
+                                      "summary",
+                                      &page->summary);
+    }
+    if (err == ESP_OK) {
+        err = docs_manual_copy_string_array(index,
+                                            catalog_page,
+                                            "aliases",
+                                            &page->aliases);
+    }
+    if (err == ESP_OK) {
+        err = docs_manual_copy_string(index,
+                                      catalog_page,
+                                      "keywords",
+                                      &page->keywords);
+    }
+    if (err == ESP_OK) {
+        err = docs_manual_copy_string(index,
+                                      catalog_page,
+                                      "reference",
+                                      &page->contract);
+    }
+    return err;
+}
+
+/* Copies the metadata of the pages this flavor uses, as sized by
+ * docs_validate_catalog_pages(). */
 static esp_err_t docs_build_manual_index(
-    const solar_os_json_value_t *pages,
-    size_t page_count,
+    const docs_pages_t *pages,
+    const docs_catalog_t *info,
     docs_manual_index_t **result)
 {
-    if (pages == NULL || result == NULL) {
+    if (pages == NULL || info == NULL || result == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
     *result = NULL;
-    size_t count = 0U;
-    for (size_t page_index = 0U; page_index < page_count; page_index++) {
-        bool applies = false;
-        const esp_err_t err = docs_catalog_page_applies(
-            solar_os_json_array_get(pages, page_index),
-            &applies);
-        if (err != ESP_OK) {
-            return err;
-        }
-        if (applies) {
-            count++;
-        }
-    }
     docs_manual_index_t *index = solar_os_memory_calloc(
         1U,
-        sizeof(*index) + count * sizeof(index->pages[0]),
+        sizeof(*index) + info->index_count * sizeof(index->pages[0]),
         SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
         "docs.index");
     if (index == NULL) {
         return ESP_ERR_NO_MEM;
     }
-    index->blob = solar_os_memory_alloc(DOCS_CATALOG_MAX,
+    index->blob_size = info->index_bytes > 0U ? info->index_bytes : 1U;
+    index->blob = solar_os_memory_alloc(index->blob_size,
                                          SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
                                          "docs.metadata");
     if (index->blob == NULL) {
         docs_manual_index_free(index);
         return ESP_ERR_NO_MEM;
     }
-    index->count = count;
+    index->count = info->index_count;
+    index->pages = (solar_os_manual_page_t *)(index + 1);
 
-    esp_err_t err = ESP_OK;
-    size_t topic = 0U;
-    for (size_t page_index = 0U;
-         err == ESP_OK && page_index < page_count;
-         page_index++) {
-        const solar_os_json_value_t *catalog_page =
-            solar_os_json_array_get(pages, page_index);
-        bool applies = false;
-        err = docs_catalog_page_applies(catalog_page, &applies);
-        if (err != ESP_OK || !applies) {
-            continue;
-        }
-        solar_os_manual_page_t *page = &index->pages[topic++];
-        err = docs_manual_copy_string(index, catalog_page, "id", &page->id);
-        if (err != ESP_OK) {
-            break;
-        }
-        const solar_os_manual_page_t *embedded = NULL;
-        for (size_t embedded_index = 0U;
-             embedded_index < solar_os_manual_embedded_count();
-             embedded_index++) {
-            const solar_os_manual_page_t *candidate =
-                solar_os_manual_embedded_get(embedded_index);
-            if (candidate != NULL && strcmp(candidate->id, page->id) == 0) {
-                embedded = candidate;
-                break;
-            }
-        }
-        page->body = embedded != NULL ? embedded->body : NULL;
-        page->markdown = embedded != NULL ? embedded->markdown : NULL;
-        err = docs_manual_copy_string(index,
-                                      catalog_page,
-                                      "title",
-                                      &page->title);
-        if (err == ESP_OK) {
-            err = docs_manual_copy_string(index,
-                                          catalog_page,
-                                          "section",
-                                          &page->section);
-        }
-        if (err == ESP_OK) {
-            err = docs_manual_copy_string(index,
-                                          catalog_page,
-                                          "section_title",
-                                          &page->section_title);
-        }
-        if (err == ESP_OK) {
-            err = docs_manual_copy_string(index,
-                                          catalog_page,
-                                          "summary",
-                                          &page->summary);
-        }
-        if (err == ESP_OK) {
-            err = docs_manual_copy_string_array(index,
-                                                catalog_page,
-                                                "aliases",
-                                                &page->aliases);
-        }
-        if (err == ESP_OK) {
-            err = docs_manual_copy_string(index,
-                                          catalog_page,
-                                          "keywords",
-                                          &page->keywords);
-        }
-        if (err == ESP_OK) {
-            err = docs_manual_copy_string(index,
-                                          catalog_page,
-                                          "reference",
-                                          &page->contract);
-        }
-    }
+    docs_index_build_t build = {.index = index};
+    size_t visited = 0U;
+    esp_err_t err = solar_os_json_array_for_each(pages->json,
+                                                 pages->len,
+                                                 docs_manual_index_page,
+                                                 &build,
+                                                 &visited);
     /* The runtime index intentionally contains only pages enabled by this
      * flavor. A retained older catalog may also predate current embedded
      * topics, so its signed page set is accepted as-is and marked outdated. */
-    if (err == ESP_OK && topic != count) {
+    if (err == ESP_OK &&
+        (visited != info->page_count || build.topic != index->count)) {
         err = ESP_ERR_INVALID_RESPONSE;
     }
     if (err != ESP_OK) {
@@ -908,42 +1098,56 @@ static esp_err_t docs_verify_data(const void *data,
     return err;
 }
 
+static esp_err_t docs_verify_catalog_file(const solar_os_json_value_t *page,
+                                          size_t index,
+                                          bool *stop,
+                                          void *user)
+{
+    (void)index;
+    (void)stop;
+    const char *base = user;
+    char path[SOLAR_OS_STORAGE_PATH_MAX];
+    char id[64];
+    char relative[80];
+    char sha[SOLAR_OS_CRYPTO_SHA256_HEX_LEN];
+    uint32_t expected_size = 0U;
+    esp_err_t err = docs_page_metadata(page,
+                                       id,
+                                       sizeof(id),
+                                       relative,
+                                       sizeof(relative),
+                                       sha,
+                                       &expected_size);
+    char *data = NULL;
+    size_t data_len = 0U;
+    if (err == ESP_OK) {
+        err = docs_join(base, relative, path, sizeof(path));
+    }
+    if (err == ESP_OK) {
+        err = docs_read_file(path, SOLAR_OS_DOCS_PAGE_MAX, &data, &data_len);
+    }
+    if (err == ESP_OK) {
+        err = docs_verify_data(data, data_len, expected_size, sha);
+    }
+    solar_os_memory_free(data);
+    return err;
+}
+
 static esp_err_t docs_verify_catalog_files(
     const char *base,
-    const solar_os_json_value_t *pages,
+    const docs_pages_t *pages,
     size_t page_count)
 {
-    char path[SOLAR_OS_STORAGE_PATH_MAX];
-    for (size_t i = 0U; i < page_count; i++) {
-        const solar_os_json_value_t *page = solar_os_json_array_get(pages, i);
-        char id[64];
-        char relative[80];
-        char sha[SOLAR_OS_CRYPTO_SHA256_HEX_LEN];
-        uint32_t expected_size = 0U;
-        esp_err_t err = docs_page_metadata(page,
-                                           id,
-                                           sizeof(id),
-                                           relative,
-                                           sizeof(relative),
-                                           sha,
-                                           &expected_size);
-        char *data = NULL;
-        size_t data_len = 0U;
-        if (err == ESP_OK) {
-            err = docs_join(base, relative, path, sizeof(path));
-        }
-        if (err == ESP_OK) {
-            err = docs_read_file(path, SOLAR_OS_DOCS_PAGE_MAX, &data, &data_len);
-        }
-        if (err == ESP_OK) {
-            err = docs_verify_data(data, data_len, expected_size, sha);
-        }
-        solar_os_memory_free(data);
-        if (err != ESP_OK) {
-            return err;
-        }
+    size_t visited = 0U;
+    esp_err_t err = solar_os_json_array_for_each(pages->json,
+                                                 pages->len,
+                                                 docs_verify_catalog_file,
+                                                 (void *)base,
+                                                 &visited);
+    if (err == ESP_OK && visited != page_count) {
+        err = ESP_ERR_INVALID_RESPONSE;
     }
-    return ESP_OK;
+    return err;
 }
 
 static esp_err_t docs_verify_revision(const char *revision,
@@ -962,7 +1166,7 @@ static esp_err_t docs_verify_revision(const char *revision,
     char *signature = NULL;
     size_t catalog_len = 0U;
     size_t signature_len = 0U;
-    solar_os_json_doc_t *document = NULL;
+    docs_pages_t pages = {0};
     docs_catalog_t info = {0};
     if (err == ESP_OK) {
         err = docs_join(base, DOCS_CATALOG_FILE, path, sizeof(path));
@@ -985,7 +1189,7 @@ static esp_err_t docs_verify_revision(const char *revision,
     if (err == ESP_OK) {
         err = docs_parse_catalog(catalog,
                                  catalog_len,
-                                 &document,
+                                 &pages,
                                  &info,
                                  require_current_version);
     }
@@ -993,15 +1197,12 @@ static esp_err_t docs_verify_revision(const char *revision,
         err = ESP_ERR_INVALID_RESPONSE;
     }
 
-    const solar_os_json_value_t *pages =
-        document != NULL ?
-            solar_os_json_object_get(solar_os_json_root(document), "pages") : NULL;
     if (err == ESP_OK && verify_files) {
-        err = docs_verify_catalog_files(base, pages, info.page_count);
+        err = docs_verify_catalog_files(base, &pages, info.page_count);
     }
     docs_manual_index_t *built_index = NULL;
     if (err == ESP_OK && manual_index != NULL) {
-        err = docs_build_manual_index(pages, info.page_count, &built_index);
+        err = docs_build_manual_index(&pages, &info, &built_index);
     }
     if (err == ESP_OK && verified != NULL) {
         *verified = info;
@@ -1011,7 +1212,6 @@ static esp_err_t docs_verify_revision(const char *revision,
         built_index = NULL;
     }
     docs_manual_index_free(built_index);
-    solar_os_json_free(document);
     solar_os_memory_free(signature);
     solar_os_memory_free(catalog);
     /* Parsing scratch must be gone before resident placement, so it cannot
@@ -1184,24 +1384,34 @@ bool solar_os_docs_manual_index_available(void)
     return available;
 }
 
-size_t solar_os_docs_manual_count(void)
-{
-    portENTER_CRITICAL(&docs_lock);
-    const size_t count = docs_status.available && docs_manual_index != NULL ?
-        docs_manual_index->count : 0U;
-    portEXIT_CRITICAL(&docs_lock);
-    return count;
-}
+typedef struct {
+    const char *id;
+    char relative[80];
+    char sha[SOLAR_OS_CRYPTO_SHA256_HEX_LEN];
+    uint32_t size;
+    bool found;
+} docs_page_lookup_t;
 
-const solar_os_manual_page_t *solar_os_docs_manual_get(size_t index)
+static esp_err_t docs_find_catalog_page(const solar_os_json_value_t *page,
+                                        size_t index,
+                                        bool *stop,
+                                        void *user)
 {
-    portENTER_CRITICAL(&docs_lock);
-    const solar_os_manual_page_t *page =
-        docs_status.available && docs_manual_index != NULL &&
-                index < docs_manual_index->count ?
-            &docs_manual_index->pages[index] : NULL;
-    portEXIT_CRITICAL(&docs_lock);
-    return page;
+    (void)index;
+    docs_page_lookup_t *lookup = user;
+    char page_id[64];
+    const esp_err_t err = docs_page_metadata(page,
+                                             page_id,
+                                             sizeof(page_id),
+                                             lookup->relative,
+                                             sizeof(lookup->relative),
+                                             lookup->sha,
+                                             &lookup->size);
+    if (err == ESP_OK && strcmp(page_id, lookup->id) == 0) {
+        lookup->found = true;
+        *stop = true;
+    }
+    return err;
 }
 
 esp_err_t solar_os_docs_load_page(const char *id, char **body, size_t *body_len)
@@ -1229,7 +1439,7 @@ esp_err_t solar_os_docs_load_page(const char *id, char **body, size_t *body_len)
     char *signature = NULL;
     size_t catalog_len = 0U;
     size_t signature_len = 0U;
-    solar_os_json_doc_t *document = NULL;
+    docs_pages_t pages = {0};
     docs_catalog_t info = {0};
     if (err == ESP_OK) {
         err = docs_join(base, DOCS_CATALOG_FILE, path, sizeof(path));
@@ -1252,7 +1462,7 @@ esp_err_t solar_os_docs_load_page(const char *id, char **body, size_t *body_len)
     if (err == ESP_OK) {
         err = docs_parse_catalog(catalog,
                                  catalog_len,
-                                 &document,
+                                 &pages,
                                  &info,
                                  false);
     }
@@ -1260,31 +1470,18 @@ esp_err_t solar_os_docs_load_page(const char *id, char **body, size_t *body_len)
         err = ESP_ERR_INVALID_RESPONSE;
     }
 
-    char relative[80] = {0};
-    char expected_sha[SOLAR_OS_CRYPTO_SHA256_HEX_LEN] = {0};
-    uint32_t expected_size = 0U;
-    bool found = false;
-    const solar_os_json_value_t *pages =
-        document != NULL ?
-            solar_os_json_object_get(solar_os_json_root(document), "pages") : NULL;
-    for (size_t i = 0U; err == ESP_OK && i < info.page_count; i++) {
-        char page_id[64];
-        err = docs_page_metadata(solar_os_json_array_get(pages, i),
-                                 page_id,
-                                 sizeof(page_id),
-                                 relative,
-                                 sizeof(relative),
-                                 expected_sha,
-                                 &expected_size);
-        if (err == ESP_OK && strcmp(page_id, id) == 0) {
-            found = true;
-            break;
-        }
+    docs_page_lookup_t lookup = {.id = id};
+    if (err == ESP_OK) {
+        err = solar_os_json_array_for_each(pages.json,
+                                           pages.len,
+                                           docs_find_catalog_page,
+                                           &lookup,
+                                           NULL);
     }
-    const bool absent_from_catalog = err == ESP_OK && !found;
+    const bool absent_from_catalog = err == ESP_OK && !lookup.found;
     if (absent_from_catalog) err = ESP_ERR_NOT_FOUND;
     if (err == ESP_OK) {
-        err = docs_join(base, relative, path, sizeof(path));
+        err = docs_join(base, lookup.relative, path, sizeof(path));
     }
     char *data = NULL;
     size_t data_len = 0U;
@@ -1292,7 +1489,7 @@ esp_err_t solar_os_docs_load_page(const char *id, char **body, size_t *body_len)
         err = docs_read_file(path, SOLAR_OS_DOCS_PAGE_MAX, &data, &data_len);
     }
     if (err == ESP_OK) {
-        err = docs_verify_data(data, data_len, expected_size, expected_sha);
+        err = docs_verify_data(data, data_len, lookup.size, lookup.sha);
     }
     if (err == ESP_OK) {
         *body = data;
@@ -1306,7 +1503,6 @@ esp_err_t solar_os_docs_load_page(const char *id, char **body, size_t *body_len)
                       esp_err_to_name(err));
     }
     solar_os_memory_free(data);
-    solar_os_json_free(document);
     solar_os_memory_free(signature);
     solar_os_memory_free(catalog);
     return err;
@@ -1363,7 +1559,7 @@ esp_err_t solar_os_docs_update(solar_os_docs_progress_fn progress_fn,
     char *signature = NULL;
     size_t catalog_len = 0U;
     size_t signature_len = 0U;
-    solar_os_json_doc_t *document = NULL;
+    docs_pages_t pages = {0};
     docs_manual_index_t *manual_index = NULL;
     size_t runtime_page_count = 0U;
     docs_catalog_t info;
@@ -1406,7 +1602,7 @@ esp_err_t solar_os_docs_update(solar_os_docs_progress_fn progress_fn,
     if (err == ESP_OK) {
         err = docs_parse_catalog(catalog,
                                  catalog_len,
-                                 &document,
+                                 &pages,
                                  &info,
                                  true);
     }
@@ -1445,9 +1641,6 @@ esp_err_t solar_os_docs_update(solar_os_docs_progress_fn progress_fn,
         err = docs_write_file(file_path, signature, signature_len);
     }
 
-    const solar_os_json_value_t *pages =
-        document != NULL ?
-            solar_os_json_object_get(solar_os_json_root(document), "pages") : NULL;
     if (err == ESP_OK) {
         err = docs_url(base_url, info.archive_path, url, sizeof(url));
     }
@@ -1504,7 +1697,7 @@ esp_err_t solar_os_docs_update(solar_os_docs_progress_fn progress_fn,
         progress.stage = SOLAR_OS_DOCS_PROGRESS_VERIFYING;
         progress.page_count = info.page_count;
         docs_report_progress(progress_fn, progress_user, &progress);
-        err = docs_verify_catalog_files(stage, pages, info.page_count);
+        err = docs_verify_catalog_files(stage, &pages, info.page_count);
     }
 
     char final_path[SOLAR_OS_STORAGE_PATH_MAX];
@@ -1528,14 +1721,13 @@ esp_err_t solar_os_docs_update(solar_os_docs_progress_fn progress_fn,
         err = ESP_FAIL;
     }
     if (err == ESP_OK) {
-        err = docs_build_manual_index(pages, info.page_count, &manual_index);
+        err = docs_build_manual_index(&pages, &info, &manual_index);
     }
     if (err == ESP_OK) {
         progress.stage = SOLAR_OS_DOCS_PROGRESS_ACTIVATING;
         docs_report_progress(progress_fn, progress_user, &progress);
         err = docs_activate(&info);
     }
-    solar_os_json_free(document);
     solar_os_memory_free(signature);
     solar_os_memory_free(catalog);
     if (err == ESP_OK) {

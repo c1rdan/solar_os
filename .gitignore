@@ -47,6 +47,7 @@ tests/host/power_key_test
 tests/host/power_key_wired_test
 tests/host/power_key_input_test
 tests/host/power_key_custom_test
+tests/host/power_key_idle_suspend_test
 
 /tests/host/epd_uc8179_test
 /tests/host/epd_it8951_test
@@ -122,6 +123,14 @@ tests/host/epd_ssd2677_test
 tests/host/ssd2677_expansion_test
 tests/host/epd_sticky_identify_test
 tests/host/sticky_display_test
+tests/host/picocalc_codec_test
+tests/host/picocalc_keymap_test
+tests/host/board_display_brightness_test
+tests/host/card_detect_test
+tests/host/spi_psram_test
+tests/host/psram_disk_test
+tests/host/psram_disk_swap_test
+tests/host/json_stream_test
 # SC2 host tests (tests/host/Makefile, appended block)
 /tests/host/sc2_*_test
 /tests/host/sc2_vendor_*.o

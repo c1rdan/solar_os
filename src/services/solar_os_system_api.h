@@ -26,6 +26,10 @@ typedef struct {
     /* Runs on the module's task before removing its scope or unloading ELF. */
     void (*cleanup)(void *user);
     const solar_os_native_app_manifest_v2_t *expected_manifest;
+    /* Optional, asked before the firmware's own services: a host can observe
+     * what the program asks for, and return its own table for it. */
+    const void *(*override_service)(const char *name, uint32_t abi,
+                                    uint32_t minimum_size, void *user);
 } solar_os_native_run_options_t;
 
 /* Only the calling execution task can obtain its host-owned service state. */

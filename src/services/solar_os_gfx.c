@@ -11,6 +11,7 @@
 #include "solar_os_fonts.h"
 #include "solar_os_log.h"
 #include "solar_os_memory.h"
+#include "solar_os_vm_buffer.h"
 #include "solar_os_gfx_mono_raster.h"
 #include "solar_os_native_client_ui_utf8.h"
 
@@ -43,8 +44,13 @@ struct solar_os_gfx_snapshot {
     size_t data_size;
     size_t palette_size;
     bool index8;
-    uint8_t payload[];
+    /* The image, then its palette. In swap between capture and restore. */
+    uint8_t *payload;
+    solar_os_vm_region_t *region;
 };
+
+/* The image is redrawn by the application if it does not come back in time. */
+#define GFX_SNAPSHOT_WAIT_MS 1000U
 
 static const char *TAG = "gfx";
 
@@ -640,17 +646,20 @@ esp_err_t solar_os_gfx_snapshot_capture(
         return ESP_ERR_INVALID_SIZE;
     }
     const size_t palette_bytes = palette_size * sizeof(uint16_t);
-    if (data_size == 0U || data_size > SIZE_MAX - palette_bytes ||
-        sizeof(solar_os_gfx_snapshot_t) >
-            SIZE_MAX - data_size - palette_bytes) {
+    if (data_size == 0U || data_size > SIZE_MAX - palette_bytes) {
         return ESP_ERR_INVALID_SIZE;
     }
 
-    solar_os_gfx_snapshot_t *captured = solar_os_memory_alloc(
-        sizeof(*captured) + data_size + palette_bytes,
-        SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
-        "session.gfx");
+    solar_os_gfx_snapshot_t *captured = solar_os_memory_calloc(
+        1U, sizeof(*captured), SOLAR_OS_MEMORY_EXTERNAL_PREFERRED, "session.gfx");
     if (captured == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    captured->payload = solar_os_vm_buffer_create(
+        data_size + palette_bytes, "session.gfx", &captured->region);
+    if (captured->payload == NULL ||
+        !solar_os_vm_region_enter(captured->region, GFX_SNAPSHOT_WAIT_MS)) {
+        solar_os_gfx_snapshot_destroy(captured);
         return ESP_ERR_NO_MEM;
     }
     captured->data_size = data_size;
@@ -664,6 +673,7 @@ esp_err_t solar_os_gfx_snapshot_capture(
                surface->palette_rgb565,
                palette_bytes);
     }
+    solar_os_vm_region_leave(captured->region);
 
     solar_os_gfx_snapshot_destroy(*snapshot);
     *snapshot = captured;
@@ -685,10 +695,14 @@ esp_err_t solar_os_gfx_snapshot_restore(
             surface->palette_size != snapshot->palette_size) {
             return ESP_ERR_INVALID_SIZE;
         }
+        if (!solar_os_vm_region_enter(snapshot->region, GFX_SNAPSHOT_WAIT_MS)) {
+            return ESP_ERR_NO_MEM;
+        }
         memcpy((void *)surface->data, snapshot->payload, snapshot->data_size);
         memcpy((void *)surface->palette_rgb565,
                snapshot->payload + snapshot->data_size,
                snapshot->palette_size * sizeof(uint16_t));
+        solar_os_vm_region_leave(snapshot->region);
         gfx_mark_index8_all_dirty(gfx);
         if (surface->presented_hashes != NULL) {
             memset(surface->presented_hashes,
@@ -700,9 +714,13 @@ esp_err_t solar_os_gfx_snapshot_restore(
         if (buffer_size != snapshot->data_size) {
             return ESP_ERR_INVALID_SIZE;
         }
+        if (!solar_os_vm_region_enter(snapshot->region, GFX_SNAPSHOT_WAIT_MS)) {
+            return ESP_ERR_NO_MEM;
+        }
         memcpy(u8g2_GetBufferPtr(gfx->u8g2),
                snapshot->payload,
                snapshot->data_size);
+        solar_os_vm_region_leave(snapshot->region);
     }
 
     gfx->dirty = true;
@@ -712,6 +730,10 @@ esp_err_t solar_os_gfx_snapshot_restore(
 
 void solar_os_gfx_snapshot_destroy(solar_os_gfx_snapshot_t *snapshot)
 {
+    if (snapshot == NULL) {
+        return;
+    }
+    solar_os_vm_buffer_destroy(snapshot->payload, snapshot->region);
     solar_os_memory_free(snapshot);
 }
 

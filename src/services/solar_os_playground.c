@@ -23,6 +23,7 @@
 #include "solar_os_http_client.h"
 #include "solar_os_json.h"
 #include "solar_os_memory.h"
+#include "solar_os_vm_buffer.h"
 #include "solar_os_zip.h"
 
 #ifndef SOLAR_OS_VERSION
@@ -96,10 +97,14 @@ typedef struct {
     char id[SOLAR_OS_PLAYGROUND_ID_MAX];
 } playground_alias_id_t;
 
-static EXT_RAM_BSS_ATTR playground_catalog_t playground_catalog_banks[2];
+/* The catalog in use and the one being loaded, about 100 KB. Allocated by the
+ * first load, and possibly in swap: access them only between
+ * playground_catalog_lock() or playground_catalog_spare() and their unlock. */
+#define PLAYGROUND_CATALOG_WAIT_MS 3000U
+static playground_catalog_t *playground_catalog_banks;
+static solar_os_vm_region_t *playground_catalog_region;
 static portMUX_TYPE playground_lock = portMUX_INITIALIZER_UNLOCKED;
-static playground_catalog_t *playground_catalog =
-    &playground_catalog_banks[0];
+static playground_catalog_t *playground_catalog;
 static char playground_source[SOLAR_OS_PLAYGROUND_SOURCE_URL_MAX] =
     SOLAR_OS_PLAYGROUND_DEFAULT_SOURCE;
 static solar_os_playground_target_t playground_storage =
@@ -1831,6 +1836,44 @@ esp_err_t solar_os_playground_delete(void)
     return err != ESP_OK ? err : legacy_err;
 }
 
+/* The bank to load the next catalog into, cleared; NULL without memory for it.
+ * Only within a transaction. Leave playground_catalog_region afterwards. */
+static playground_catalog_t *playground_catalog_spare(void)
+{
+    if (playground_catalog_banks == NULL) {
+        playground_catalog_banks = solar_os_vm_buffer_create(
+            2U * sizeof(*playground_catalog_banks), "playground.catalog",
+            &playground_catalog_region);
+        if (playground_catalog_banks == NULL) return NULL;
+    }
+    if (!solar_os_vm_region_enter(playground_catalog_region, PLAYGROUND_CATALOG_WAIT_MS)) return NULL;
+    playground_catalog_t *spare = playground_catalog == &playground_catalog_banks[0] ?
+        &playground_catalog_banks[1] : &playground_catalog_banks[0];
+    memset(spare, 0, sizeof(*spare));
+    return spare;
+}
+
+/* Hold the loaded catalog in place for a short access. False when there is
+ * none, or no memory to bring it in; nothing is locked then. */
+static bool playground_catalog_lock(void)
+{
+    portENTER_CRITICAL(&playground_lock);
+    const bool loaded = playground_catalog_ready;
+    portEXIT_CRITICAL(&playground_lock);
+    if (!loaded || !solar_os_vm_region_enter(playground_catalog_region, PLAYGROUND_CATALOG_WAIT_MS)) return false;
+    portENTER_CRITICAL(&playground_lock);
+    if (playground_catalog_ready) return true;
+    portEXIT_CRITICAL(&playground_lock);
+    solar_os_vm_region_leave(playground_catalog_region);
+    return false;
+}
+
+static void playground_catalog_unlock(void)
+{
+    portEXIT_CRITICAL(&playground_lock);
+    solar_os_vm_region_leave(playground_catalog_region);
+}
+
 esp_err_t solar_os_playground_reload(void)
 {
     char source[SOLAR_OS_PLAYGROUND_SOURCE_URL_MAX];
@@ -1843,12 +1886,9 @@ esp_err_t solar_os_playground_reload(void)
     source_generation = playground_source_generation;
     strlcpy(source, playground_source, sizeof(source));
     storage = playground_storage;
-    playground_catalog_t *parsed =
-        playground_catalog == &playground_catalog_banks[0]
-            ? &playground_catalog_banks[1]
-            : &playground_catalog_banks[0];
     portEXIT_CRITICAL(&playground_lock);
 
+    playground_catalog_t *parsed = NULL;
     playground_cache_paths_t paths = {0};
     esp_err_t err = playground_cache_paths(false, storage, &paths);
     char *stored_source = NULL;
@@ -1872,8 +1912,9 @@ esp_err_t solar_os_playground_reload(void)
             paths.catalog, PLAYGROUND_CATALOG_MAX, &body, &body_len);
     }
     if (err == ESP_OK) {
-        memset(parsed, 0, sizeof(*parsed));
-        err = playground_parse_catalog(body, body_len, parsed);
+        parsed = playground_catalog_spare();
+        err = parsed != NULL ?
+            playground_parse_catalog(body, body_len, parsed) : ESP_ERR_NO_MEM;
     }
     if (err == ESP_OK) {
         portENTER_CRITICAL(&playground_lock);
@@ -1885,6 +1926,7 @@ esp_err_t solar_os_playground_reload(void)
         }
         portEXIT_CRITICAL(&playground_lock);
     }
+    if (parsed != NULL) solar_os_vm_region_leave(playground_catalog_region);
     solar_os_memory_free(body);
     solar_os_memory_free(stored_source);
     playground_end_transaction();
@@ -1972,12 +2014,8 @@ esp_err_t solar_os_playground_refresh(
     }
     playground_catalog_t *parsed = NULL;
     if (err == ESP_OK) {
-        portENTER_CRITICAL(&playground_lock);
-        parsed = playground_catalog == &playground_catalog_banks[0]
-            ? &playground_catalog_banks[1]
-            : &playground_catalog_banks[0];
-        portEXIT_CRITICAL(&playground_lock);
-        memset(parsed, 0, sizeof(*parsed));
+        parsed = playground_catalog_spare();
+        if (parsed == NULL) err = ESP_ERR_NO_MEM;
     }
     if (err == ESP_OK) {
         const solar_os_playground_progress_t progress = {
@@ -2012,6 +2050,7 @@ esp_err_t solar_os_playground_refresh(
         };
         playground_report(progress_fn, progress_user, &progress);
     }
+    if (parsed != NULL) solar_os_vm_region_leave(playground_catalog_region);
     solar_os_memory_free(body);
     playground_end_transaction();
     return err;
@@ -2019,10 +2058,9 @@ esp_err_t solar_os_playground_refresh(
 
 size_t solar_os_playground_category_count(void)
 {
-    portENTER_CRITICAL(&playground_lock);
-    const size_t count =
-        playground_catalog_ready ? playground_catalog->category_count : 0U;
-    portEXIT_CRITICAL(&playground_lock);
+    if (!playground_catalog_lock()) return 0U;
+    const size_t count = playground_catalog->category_count;
+    playground_catalog_unlock();
     return count;
 }
 
@@ -2033,22 +2071,20 @@ bool solar_os_playground_get_category(
     if (category == NULL) {
         return false;
     }
-    portENTER_CRITICAL(&playground_lock);
-    const bool found = playground_catalog_ready &&
-        index < playground_catalog->category_count;
+    if (!playground_catalog_lock()) return false;
+    const bool found = index < playground_catalog->category_count;
     if (found) {
         *category = playground_catalog->categories[index];
     }
-    portEXIT_CRITICAL(&playground_lock);
+    playground_catalog_unlock();
     return found;
 }
 
 size_t solar_os_playground_app_count(void)
 {
-    portENTER_CRITICAL(&playground_lock);
-    const size_t count =
-        playground_catalog_ready ? playground_catalog->app_count : 0U;
-    portEXIT_CRITICAL(&playground_lock);
+    if (!playground_catalog_lock()) return 0U;
+    const size_t count = playground_catalog->app_count;
+    playground_catalog_unlock();
     return count;
 }
 
@@ -2058,13 +2094,12 @@ bool solar_os_playground_get_app_metadata(size_t index,
     if (app == NULL) {
         return false;
     }
-    portENTER_CRITICAL(&playground_lock);
-    const bool found = playground_catalog_ready &&
-        index < playground_catalog->app_count;
+    if (!playground_catalog_lock()) return false;
+    const bool found = index < playground_catalog->app_count;
     if (found) {
         *app = playground_catalog->apps[index];
     }
-    portEXIT_CRITICAL(&playground_lock);
+    playground_catalog_unlock();
     return found;
 }
 
@@ -2090,9 +2125,8 @@ bool solar_os_playground_get_installed_app_id(size_t index,
     char entry[SOLAR_OS_PLAYGROUND_ENTRY_MAX];
     solar_os_playground_runtime_t runtime =
         SOLAR_OS_PLAYGROUND_RUNTIME_PYTHON;
-    portENTER_CRITICAL(&playground_lock);
-    const bool found = playground_catalog_ready &&
-        index < playground_catalog->app_count;
+    if (!playground_catalog_lock()) return false;
+    const bool found = index < playground_catalog->app_count;
     if (found) {
         const solar_os_playground_app_info_t *app =
             &playground_catalog->apps[index];
@@ -2100,7 +2134,7 @@ bool solar_os_playground_get_installed_app_id(size_t index,
         strlcpy(entry, app->entry, sizeof(entry));
         runtime = app->runtime;
     }
-    portEXIT_CRITICAL(&playground_lock);
+    playground_catalog_unlock();
     if (!found) {
         return false;
     }
@@ -2117,23 +2151,21 @@ bool solar_os_playground_find_app(const char *id,
     if (id == NULL) {
         return false;
     }
+    if (!playground_catalog_lock()) return false;
     bool found = false;
-    portENTER_CRITICAL(&playground_lock);
-    if (playground_catalog_ready) {
-        for (size_t i = 0U; i < playground_catalog->app_count; i++) {
-            if (strcmp(playground_catalog->apps[i].id, id) == 0) {
-                if (index != NULL) {
-                    *index = i;
-                }
-                if (app != NULL) {
-                    *app = playground_catalog->apps[i];
-                }
-                found = true;
-                break;
+    for (size_t i = 0U; i < playground_catalog->app_count; i++) {
+        if (strcmp(playground_catalog->apps[i].id, id) == 0) {
+            if (index != NULL) {
+                *index = i;
             }
+            if (app != NULL) {
+                *app = playground_catalog->apps[i];
+            }
+            found = true;
+            break;
         }
     }
-    portEXIT_CRITICAL(&playground_lock);
+    playground_catalog_unlock();
     if (found && app != NULL) {
         playground_check_runtime(app);
     }

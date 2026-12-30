@@ -17,6 +17,7 @@
 #include "solar_os_gfx.h"
 #include "solar_os_gfx_widgets.h"
 #include "solar_os_keys.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_native_client_ui_utf8.h"
 #include "solar_os_storage.h"
@@ -1602,6 +1603,9 @@ static void writer_suspend(solar_os_context_t *ctx)
     writer.saved_scroll_anchor = writer_scroll_anchor();
     writer.suspended = true;
     solar_os_context_set_graphics_active(ctx, false);
+    /* Swap can take the whole document. Another task must not free part of it
+     * then, because it may be out already. */
+    if (solar_os_app_memory_swappable(solar_os_application_descriptor())) return;
     if (!solar_os_memory_register_reclaimer(&writer.layout_reclaimer))
         (void)writer_reclaim_layout(NULL, writer_state);
 }

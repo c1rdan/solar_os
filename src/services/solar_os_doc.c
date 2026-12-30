@@ -13,6 +13,7 @@
 
 #include "solar_os_config.h"
 #include "solar_os_log.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_work.h"
 
@@ -43,17 +44,20 @@ typedef struct {
     uint8_t face;
 } doc_style_t;
 
+/* A document belongs to the application that loads it, and leaves memory with
+ * it when the application is suspended. */
 static void *doc_malloc(size_t size)
 {
-    return solar_os_memory_alloc(size, SOLAR_OS_MEMORY_EXTERNAL_REQUIRED, "doc");
+    return solar_os_app_memory_alloc(solar_os_application_descriptor(), size, SOLAR_OS_MEMORY_EXTERNAL_REQUIRED, "doc");
 }
 
 static void *doc_calloc(size_t count, size_t size)
 {
-    return solar_os_memory_calloc(count,
-                                  size,
-                                  SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
-                                  "doc");
+    return solar_os_app_memory_calloc(solar_os_application_descriptor(),
+                                      count,
+                                      size,
+                                      SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
+                                      "doc");
 }
 
 static void doc_free(void *ptr)

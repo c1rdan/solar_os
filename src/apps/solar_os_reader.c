@@ -20,6 +20,7 @@
 #include "solar_os_gfx.h"
 #include "solar_os_keys.h"
 #include "solar_os_manual.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_storage.h"
 
@@ -192,7 +193,7 @@ static bool reader_document_is_epub(const char *document_path)
 
 static void *reader_malloc(size_t size)
 {
-    return solar_os_memory_alloc(size,
+    return solar_os_app_memory_alloc(solar_os_application_descriptor(), size,
                                  SOLAR_OS_MEMORY_EXTERNAL_REQUIRED,
                                  "reader.asset");
 }
@@ -1300,16 +1301,20 @@ static esp_err_t reader_load_doc_file(const char *path)
     return solar_os_doc_load_path_as(&reader.doc, path, reader_path_is_markdown(path));
 }
 
-static esp_err_t reader_load_manual_page(const solar_os_manual_page_t *page)
+static esp_err_t reader_load_manual_page(const char *topic)
 {
     const char *markdown = NULL;
     size_t markdown_len = 0U;
     bool owned = false;
-    const esp_err_t err =
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(false, &catalog);
+    const solar_os_manual_page_t *page = solar_os_manual_catalog_find(&catalog, topic);
+    const esp_err_t err = page == NULL ? ESP_ERR_NOT_FOUND :
         solar_os_manual_load_markdown(page,
                                       &markdown,
                                       &markdown_len,
                                       &owned);
+    solar_os_manual_catalog_release(&catalog);
     if (err != ESP_OK) {
         return err;
     }
@@ -1382,10 +1387,12 @@ static esp_err_t reader_start(solar_os_context_t *ctx)
     strlcpy(reader.display_name, arg != NULL ? arg : "", sizeof(reader.display_name));
 
     const bool manual_target = arg != NULL && strncmp(arg, "man:", 4U) == 0;
-    const solar_os_manual_page_t *manual_page =
-        manual_target ? solar_os_manual_find(arg + 4U) : NULL;
     esp_err_t err = ESP_OK;
     if (manual_target) {
+        solar_os_manual_catalog_t catalog;
+        solar_os_manual_catalog_acquire(false, &catalog);
+        const solar_os_manual_page_t *manual_page =
+            solar_os_manual_catalog_find(&catalog, arg + 4U);
         if (manual_page == NULL) {
             err = ESP_ERR_NOT_FOUND;
         } else {
@@ -1394,6 +1401,7 @@ static esp_err_t reader_start(solar_os_context_t *ctx)
                     manual_page->title,
                     sizeof(reader.display_name));
         }
+        solar_os_manual_catalog_release(&catalog);
     } else {
         err = solar_os_storage_resolve_path(arg,
                                             reader.path,
@@ -1446,7 +1454,7 @@ static esp_err_t reader_start(solar_os_context_t *ctx)
     }
 
     err = manual_target ?
-        reader_load_manual_page(manual_page) :
+        reader_load_manual_page(reader.path + 4U) :
         reader_load_doc_file(reader.path);
     if (err != ESP_OK) {
         snprintf(reader.message, sizeof(reader.message), "reader: load failed: %s", esp_err_to_name(err));
@@ -1499,6 +1507,9 @@ static void reader_suspend(solar_os_context_t *ctx)
     reader.suspended_anchor_valid = reader.layout_valid;
     reader.suspended = true;
     solar_os_context_set_graphics_active(ctx, false);
+    /* Swap can take the whole document. Another task must not free part of it
+     * then, because it may be out already. */
+    if (solar_os_app_memory_swappable(solar_os_application_descriptor())) return;
     if (!solar_os_memory_register_reclaimer(&reader.layout_reclaimer))
         (void)reader_reclaim_layout(NULL, reader_state);
 }

@@ -186,6 +186,65 @@ int main(void)
         assert(solar_os_memory_arena_free(&arena, pointers[j]));
     solar_os_memory_arena_status(&arena, &status);
     assert(status.free == initial.free && status.largest == initial.free);
+
+    /* 64 KiB-aligned page runs for swap regions: aligned, non-overlapping,
+     * leading gaps returned as holes, and everything coalesces on free. */
+    const size_t page = 0x10000U;
+    void *page_guard = solar_os_memory_arena_alloc(&arena, 1000, false);
+    void *runs[8] = {0};
+    for (unsigned i = 0; i < 8; i++) {
+        const size_t pages = 1U + i % 4U;
+        runs[i] = solar_os_memory_arena_alloc_aligned(&arena, pages * page, page, i % 2U);
+        assert(runs[i] && ((uintptr_t)runs[i] % page) == 0U);
+        assert(solar_os_memory_arena_size(&arena, runs[i]) == pages * page);
+        memset(runs[i], 0x50 + (int)i, pages * page);
+        solar_os_memory_arena_status(&arena, &status);
+        assert(status.free == arena.free && status.largest <= status.free);
+    }
+    for (unsigned i = 0; i < 8; i++) {
+        const size_t pages = 1U + i % 4U;
+        for (unsigned j = 0; j < 8; j++) {
+            if (j == i) continue;
+            const size_t other = (1U + j % 4U) * page;
+            assert((uintptr_t)runs[i] + pages * page <= (uintptr_t)runs[j] ||
+                   (uintptr_t)runs[j] + other <= (uintptr_t)runs[i]);
+        }
+        assert(((unsigned char *)runs[i])[pages * page - 1U] == 0x50 + i);
+    }
+    /* The high end serves resident runs, the low end the others. */
+    assert((uintptr_t)runs[1] > (uintptr_t)runs[0]);
+    /* Small alignments fall back to the ordinary allocator. */
+    void *small = solar_os_memory_arena_alloc_aligned(&arena, 100, 16, false);
+    assert(small && ((uintptr_t)small % 16U) == 0U);
+    assert(!solar_os_memory_arena_alloc_aligned(&arena, 100, 48, false));
+    assert(!solar_os_memory_arena_alloc_aligned(&arena, bytes, page, false));
+    assert(solar_os_memory_arena_free(&arena, small));
+    for (unsigned i = 0; i < 8; i++) assert(solar_os_memory_arena_free(&arena, runs[i]));
+    assert(solar_os_memory_arena_free(&arena, page_guard));
+    solar_os_memory_arena_status(&arena, &status);
+    assert(status.free == initial.free && status.largest == initial.free);
+
+    /* Random mix of aligned and plain allocations keeps the free accounting. */
+    void *mixed[32] = {0};
+    for (unsigned step = 0; step < 4000; step++) {
+        const unsigned slot = random_value() % 32U;
+        if (mixed[slot]) {
+            assert(solar_os_memory_arena_free(&arena, mixed[slot]));
+            mixed[slot] = NULL;
+        } else if (random_value() % 2U) {
+            mixed[slot] = solar_os_memory_arena_alloc_aligned(&arena, page * (1U + random_value() % 3U),
+                                                              page, random_value() % 2U);
+            assert(!mixed[slot] || ((uintptr_t)mixed[slot] % page) == 0U);
+        } else {
+            mixed[slot] = solar_os_memory_arena_alloc(&arena, 1U + random_value() % 50000U,
+                                                      random_value() % 2U);
+        }
+        solar_os_memory_arena_status(&arena, &status);
+        assert(status.free == arena.free && status.largest <= status.free);
+    }
+    for (unsigned j = 0; j < 32; j++) if (mixed[j]) assert(solar_os_memory_arena_free(&arena, mixed[j]));
+    solar_os_memory_arena_status(&arena, &status);
+    assert(status.free == initial.free && status.largest == initial.free);
     free(storage);
-    puts("arena lifetimes, ELF staging, large workspace, pointer stability and coalescing passed");
+    puts("arena lifetimes, ELF staging, large workspace, pointer stability, aligned runs and coalescing passed");
 }

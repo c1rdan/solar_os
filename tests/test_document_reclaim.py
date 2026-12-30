@@ -29,6 +29,7 @@ class DocumentReclaimTest(unittest.TestCase):
                             str(ROOT / "tests/host/document_cache_test.c"),
                             str(ROOT / "tests/host/doc_test_support.c"),
                             str(ROOT / "src/services/solar_os_doc.c"),
+                            str(ROOT / "tests/host/app_memory_absent.c"),
                             str(ROOT / "src/services/solar_os_paged_array.c"),
                             *host_section_gc_flags(), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)

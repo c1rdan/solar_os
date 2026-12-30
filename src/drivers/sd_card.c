@@ -1,14 +1,17 @@
 #include "sd_card.h"
 #include "solar_os_config.h"
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+#include "solar_os_vm_swap_sd.h"
+#endif
 
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/lock.h>
 #include <sys/stat.h>
 
 #include "diskio_impl.h"
-#include "diskio_sdmmc.h"
 #if SOLAR_OS_BOARD_STORAGE_SDSPI || SOLAR_OS_PACKAGE_EXPANSION_SDSPI
 #include "driver/gpio.h"
 #include "driver/sdspi_host.h"
@@ -107,7 +110,29 @@ static FRESULT diagnostics_fresult = FR_OK;
 
 static bool sd_card_has_active_mounts(void);
 
-#if SOLAR_OS_PACKAGE_EXPANSION_SDSPI
+/* One transfer is several card commands: a write also waits until the card has
+ * stored the data. The card rejects another task's command in between, and
+ * FatFs locks only one volume at a time, so every transfer takes this lock.
+ * It is always the innermost lock: nothing below it allocates PSRAM, which
+ * could start a swap to this card. */
+static _lock_t card_transfer_lock;
+
+esp_err_t sd_card_read_sectors(uint32_t sector, void *data, size_t count)
+{
+    _lock_acquire(&card_transfer_lock);
+    const esp_err_t err = sdmmc_read_sectors(&card_storage, data, sector, count);
+    _lock_release(&card_transfer_lock);
+    return err;
+}
+
+esp_err_t sd_card_write_sectors(uint32_t sector, const void *data, size_t count)
+{
+    _lock_acquire(&card_transfer_lock);
+    const esp_err_t err = sdmmc_write_sectors(&card_storage, data, sector, count);
+    _lock_release(&card_transfer_lock);
+    return err;
+}
+
 static void diagnostics_note_diskio_error(const char *operation, esp_err_t err)
 {
     if (err == ESP_OK) {
@@ -140,7 +165,7 @@ static DSTATUS sd_card_disk_status(BYTE pdrv)
 static DRESULT sd_card_disk_read(BYTE pdrv, BYTE *buffer, DWORD sector, UINT count)
 {
     (void)pdrv;
-    const esp_err_t err = sdmmc_read_sectors(&card_storage, buffer, sector, count);
+    const esp_err_t err = sd_card_read_sectors(sector, buffer, count);
     diagnostics_note_diskio_error("read", err);
     return err == ESP_OK ? RES_OK : RES_ERROR;
 }
@@ -148,7 +173,7 @@ static DRESULT sd_card_disk_read(BYTE pdrv, BYTE *buffer, DWORD sector, UINT cou
 static DRESULT sd_card_disk_write(BYTE pdrv, const BYTE *buffer, DWORD sector, UINT count)
 {
     (void)pdrv;
-    const esp_err_t err = sdmmc_write_sectors(&card_storage, buffer, sector, count);
+    const esp_err_t err = sd_card_write_sectors(sector, buffer, count);
     diagnostics_note_diskio_error("write", err);
     return err == ESP_OK ? RES_OK : RES_ERROR;
 }
@@ -158,10 +183,12 @@ static DRESULT sd_card_disk_trim(DWORD start_sector, DWORD sector_count)
 {
     const sdmmc_erase_arg_t argument =
         sdmmc_can_discard(&card_storage) == ESP_OK ? SDMMC_DISCARD_ARG : SDMMC_ERASE_ARG;
+    _lock_acquire(&card_transfer_lock);
     const esp_err_t err = sdmmc_erase_sectors(&card_storage,
                                                start_sector,
                                                sector_count,
                                                argument);
+    _lock_release(&card_transfer_lock);
     diagnostics_note_diskio_error("erase", err);
     return err == ESP_OK ? RES_OK : RES_ERROR;
 }
@@ -199,7 +226,6 @@ static const ff_diskio_impl_t sd_card_diskio = {
     .write = sd_card_disk_write,
     .ioctl = sd_card_disk_ioctl,
 };
-#endif
 
 static uint16_t get_u16le(const uint8_t *data)
 {
@@ -488,7 +514,7 @@ static esp_err_t sd_card_read_sector(uint64_t sector, uint8_t *buffer)
         return ESP_ERR_INVALID_ARG;
     }
 
-    return sdmmc_read_sectors(card, buffer, (uint32_t)sector, 1);
+    return sd_card_read_sectors((uint32_t)sector, buffer, 1);
 }
 
 static uint64_t sd_card_capacity_sectors(void)
@@ -964,15 +990,7 @@ static esp_err_t ensure_card_ready(void)
 
     card = &card_storage;
     physical_pdrv = pdrv;
-#if SOLAR_OS_PACKAGE_EXPANSION_SDSPI
-    if (transport == SD_CARD_TRANSPORT_SDSPI_RUNTIME) {
-        ff_diskio_register(physical_pdrv, &sd_card_diskio);
-    } else
-#endif
-    {
-        ff_diskio_register_sdmmc(physical_pdrv, card);
-        ff_sdmmc_set_disk_status_check(physical_pdrv, false);
-    }
+    ff_diskio_register(physical_pdrv, &sd_card_diskio);
     diskio_registered = true;
     card_ready = true;
     scan_partitions();
@@ -989,6 +1007,12 @@ static esp_err_t unmount_one(sd_card_mount_t *mount)
     if (mount == NULL || !mount->active) {
         return ESP_ERR_INVALID_ARG;
     }
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+    if (strcmp(mount->mount_point, SD_CARD_MOUNT_POINT) == 0) {
+        const esp_err_t swap_err = solar_os_vm_swap_sd_unmounting();
+        if (swap_err != ESP_OK) return swap_err;
+    }
+#endif
 
     char drv[3] = {(char)('0' + mount->logical_volume), ':', 0};
     FRESULT res = f_mount(NULL, drv, 0);
@@ -1128,6 +1152,9 @@ esp_err_t sd_card_mount_volume(const char *name, const char *mount_point)
     update_block_mount_state();
     snprintf(status_text, sizeof(status_text), "mounted %s at %s", block->name, mount_point);
     ESP_LOGI(TAG, "mounted %s at %s", block->name, mount_point);
+#if SOLAR_OS_PACKAGE_SERVICE_VM_SWAP_SD
+    if (strcmp(mount_point, SD_CARD_MOUNT_POINT) == 0) solar_os_vm_swap_sd_mounted(logical_volume, card);
+#endif
     return ESP_OK;
 }
 

@@ -21,6 +21,7 @@ typedef struct {
     uint8_t percent;
     bool percent_estimated;
     bool adc_calibrated;
+    bool voltage_estimated;
     bool external_power;
     bool charging;
     bool charging_known;
@@ -70,6 +71,9 @@ typedef esp_err_t (*solar_os_battery_provider_read_fn_t)(
 typedef struct {
     solar_os_battery_provider_read_fn_t read;
     void *user;
+    /* The provider derives battery_mv from its percentage instead of
+     * measuring it. */
+    bool voltage_estimated;
 } solar_os_battery_provider_t;
 
 esp_err_t solar_os_battery_init(void);

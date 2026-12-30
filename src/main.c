@@ -1806,6 +1806,23 @@ static void poll_key_button(void)
     }
 }
 
+/* A driver's power button (the PicoCalc mainboard key) acts as a KEY short
+ * press: it resumes a suspended screen, or runs the short-press action. */
+static void poll_power_key_request(void)
+{
+    if (!solar_os_power_key_take_request()) {
+        return;
+    }
+    solar_os_power_note_activity(millis_u32());
+    solar_os_power_status_t status;
+    solar_os_power_get_status(&status);
+    if (status.suspend_active) {
+        exit_suspend("power key wake");
+        return;
+    }
+    handle_key_short_press();
+}
+
 static void dispatch_char_to_input_focus(char ch)
 {
     const solar_os_app_t *input_app = solar_os_sessions_input_app();
@@ -2542,8 +2559,7 @@ static void process_app_requests(void)
 
 static void maybe_enter_idle_sleep(void)
 {
-    if (!SLEEP_WAKE_AVAILABLE ||
-        deferred_sleep_pending ||
+    if (deferred_sleep_pending ||
         !solar_os_sessions_foreground_is_shell() ||
         key_pressed ||
         key_ignore_until_released) {
@@ -2554,7 +2570,16 @@ static void maybe_enter_idle_sleep(void)
 #endif
 
     const uint32_t now_ms = millis_u32();
-    if (solar_os_power_should_idle_sleep(now_ms)) {
+    if (!solar_os_power_should_idle_sleep(now_ms)) {
+        return;
+    }
+    solar_os_power_status_t status;
+    solar_os_power_get_status(&status);
+    if (status.idle_action == SOLAR_OS_POWER_KEY_ACTION_SUSPEND) {
+        enter_suspend("power idle");
+        /* Count down again from here if the suspend did not take. */
+        solar_os_power_note_activity(now_ms);
+    } else if (SLEEP_WAKE_AVAILABLE) {
         enter_light_sleep("power idle");
     }
 }
@@ -2817,6 +2842,7 @@ void app_main(void)
         }
 #endif
         poll_key_button();
+        poll_power_key_request();
         poll_local_input_sources();
         solar_os_input_poll();
         dispatch_input_sources();

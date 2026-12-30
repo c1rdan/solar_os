@@ -579,6 +579,7 @@ static esp_err_t battery_get_status(solar_os_battery_status_t *status, uint16_t 
         : battery_percent_from_voltage(averaged_mv);
     status->percent_estimated = !sample.percent_valid;
     status->adc_calibrated = sample.calibrated;
+    status->voltage_estimated = provider.voltage_estimated;
     const bool inferred_charging = battery_monitor_indicates_external_power() &&
         (!sample.external_power_valid || sample.external_power);
     status->external_power = sample.external_power_valid

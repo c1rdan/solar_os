@@ -10,6 +10,7 @@
 
 #include "solar_os_gfx.h"
 #include "solar_os_keys.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_sketch_canvas.h"
 #include "solar_os_stb_image.h"
@@ -1285,7 +1286,8 @@ static esp_err_t sketch_start(solar_os_context_t *ctx)
     }
     sketch.canvas.width = (uint16_t)layout.canvas_width;
     sketch.canvas.height = (uint16_t)layout.canvas_height;
-    sketch.canvas.pixels = solar_os_memory_alloc(
+    sketch.canvas.pixels = solar_os_app_memory_alloc(
+        solar_os_application_descriptor(),
         solar_os_sketch_canvas_bytes(sketch.canvas.width, sketch.canvas.height),
         SOLAR_OS_MEMORY_EXTERNAL_PREFERRED, "sketch.canvas");
     if (sketch.canvas.pixels == NULL) {
@@ -1293,7 +1295,8 @@ static esp_err_t sketch_start(solar_os_context_t *ctx)
     }
     sketch.canvas_bitmap_size = solar_os_sketch_canvas_xbm_bytes(
         sketch.canvas.width, sketch.canvas.height);
-    sketch.canvas_bitmap = solar_os_memory_alloc(
+    sketch.canvas_bitmap = solar_os_app_memory_alloc(
+        solar_os_application_descriptor(),
         sketch.canvas_bitmap_size, SOLAR_OS_MEMORY_EXTERNAL_PREFERRED,
         "sketch.bitmap");
     if (sketch.canvas_bitmap == NULL) {
@@ -1301,7 +1304,8 @@ static esp_err_t sketch_start(solar_os_context_t *ctx)
         sketch.canvas.pixels = NULL;
         return ESP_ERR_NO_MEM;
     }
-    sketch.preview_pixels = solar_os_memory_alloc(
+    sketch.preview_pixels = solar_os_app_memory_alloc(
+        solar_os_application_descriptor(),
         solar_os_sketch_canvas_bytes(sketch.canvas.width,
                                      sketch.canvas.height),
         SOLAR_OS_MEMORY_EXTERNAL_PREFERRED, "sketch.preview");

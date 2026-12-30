@@ -20,6 +20,7 @@ class ViewColorTest(unittest.TestCase):
 #include <string.h>
 #include "solar_os.h"
 #include "solar_os_gfx.h"
+#include "solar_os_app_memory.h"
 #include "solar_os_memory.h"
 #include "solar_os_storage.h"
 struct solar_os_gfx { solar_os_display_rect_t panel, canvas; };
@@ -34,6 +35,10 @@ void *solar_os_memory_realloc(void *ptr, size_t size, solar_os_memory_class_t ki
     allocations++; return realloc(ptr,size);
 }
 void solar_os_memory_free(void *ptr) { free(ptr); }
+const solar_os_app_t *solar_os_application_descriptor(void) { return NULL; }
+void *solar_os_app_memory_realloc(const solar_os_app_t *app, void *ptr, size_t size,
+                                  solar_os_memory_class_t kind, const char *tag)
+{ assert(!app); return solar_os_memory_realloc(ptr, size, kind, tag); }
 solar_os_gfx_t *solar_os_context_gfx(solar_os_context_t *ctx) { return ctx->gfx; }
 void solar_os_context_set_graphics_active(solar_os_context_t *ctx,bool active) { (void)ctx;(void)active; }
 solar_os_display_rect_t solar_os_gfx_canvas_bounds(const solar_os_gfx_t *gfx) { return gfx->canvas; }

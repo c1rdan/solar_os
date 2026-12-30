@@ -326,8 +326,13 @@ static const void *native_get_service(const char *name,
 {
     const uint32_t abi = abi_version, minimum = minimum_struct_size;
     if (!name) return NULL;
-#include "generated/native_root_early_dispatch.inc"
     native_run_scope_t *scope = scoped ? native_run_scope_current() : NULL;
+    if (scope != NULL && scope->options.override_service != NULL) {
+        const void *override = scope->options.override_service(name, abi_version,
+            minimum_struct_size, scope->options.service_user);
+        if (override != NULL) return override;
+    }
+#include "generated/native_root_early_dispatch.inc"
     if (scope != NULL && scope->options.get_service != NULL) {
         const void *custom = scope->options.get_service(name, abi_version,
             minimum_struct_size, scope->options.service_user);

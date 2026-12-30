@@ -7,6 +7,7 @@
 #include <errno.h>
 #include "solar_os_native_messages.h"
 #include "solar_os_native_contacts.h"
+#include "vm_region_guard.h"
 
 /* Model an embedded filesystem that cannot transfer a whole snapshot at
  * once. Apply the restriction to Contacts, including legacy-file reads. */
@@ -152,7 +153,7 @@ static void restart_messages(void)
         messaging_class_node_t *next = messaging.classes->next;
         free(messaging.classes); messaging.classes = next;
     }
-    free(messaging.conversations); free(messaging.messages); free(messaging.outbox);
+    free(messaging.conversations); solar_os_vm_buffer_destroy(messaging.messages, messaging.messages_region); solar_os_vm_buffer_destroy(messaging.outbox, messaging.outbox_region);
     free(messaging.events); free(messaging.record_scratch);
     free(messaging.history_scratch); free(messaging.pending_slot);
     free(messaging.history_buckets);
@@ -1309,6 +1310,45 @@ static void test_portable_provider(void)
 }
 #endif
 
+/* The tables are in swap whenever no operation is running. */
+static void test_tables_in_swap(void)
+{
+    restart_messages();
+    assert(solar_os_messaging_init() == ESP_OK && messaging.messages_region && messaging.outbox_region);
+    solar_os_messaging_status_t status;
+    solar_os_messaging_event_t event;
+    solar_os_messaging_provider_status_t provider;
+    solar_os_messaging_provider_id_t next = 0;
+    solar_os_messaging_outbound_t outbound;
+    solar_os_messaging_message_t message;
+    uint32_t cursor = 0;
+
+    /* What the status bar, apps and transports ask all the time leaves the
+     * tables in swap, and works when there is no memory to bring them in. */
+    vm_region_guard_full = true;
+    const unsigned before = vm_region_guard_swap_ins;
+    assert(solar_os_messaging_get_status(&status) == ESP_OK);
+    (void)solar_os_messaging_read_event_after(&cursor, &event);
+    (void)solar_os_messaging_provider_next(&next, &provider);
+    assert(!messaging.outbox_count);
+    assert(solar_os_messaging_outbox_peek(SOLAR_OS_MESSAGING_PROVIDER_GATEWAY, &outbound) == ESP_ERR_NOT_FOUND);
+    assert(vm_region_guard_swap_ins == before);
+
+    /* Anything that needs them fails, and does not wait for ever. */
+    assert(solar_os_messaging_message_get(1, &message) == ESP_ERR_NO_MEM);
+    assert(solar_os_messaging_clear(SOLAR_OS_MESSAGING_PROVIDER_GATEWAY, NULL) == ESP_ERR_NO_MEM);
+    vm_region_guard_full = false;
+    assert(solar_os_messaging_message_get(UINT64_MAX, &message) == ESP_ERR_NOT_FOUND);
+
+    /* A volume that becomes readable late: a status query loads the history,
+     * but only when the tables can come in. */
+    messaging.persistent = false;
+    vm_region_guard_full = true;
+    assert(solar_os_messaging_get_status(&status) == ESP_OK && !status.persistent);
+    vm_region_guard_full = false;
+    assert(solar_os_messaging_get_status(&status) == ESP_OK && status.persistent);
+}
+
 int main(void)
 {
     assert(mkdtemp(test_root));
@@ -1323,6 +1363,7 @@ int main(void)
     test_channel_ownership_and_restart();
     test_provider_instances();
     test_unbound_and_evicted_removal();
+    test_tables_in_swap();
 #if SOLAR_OS_TEST_NATIVE_MESSAGE_PROVIDER
     test_portable_provider();
 #endif

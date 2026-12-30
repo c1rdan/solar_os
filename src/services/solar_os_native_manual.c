@@ -11,7 +11,11 @@
 
 static size_t manual_page_count(bool bundled)
 {
-    return bundled ? solar_os_manual_embedded_count() : solar_os_manual_count();
+    solar_os_manual_catalog_t catalog;
+    solar_os_manual_catalog_acquire(bundled, &catalog);
+    const size_t count = catalog.count;
+    solar_os_manual_catalog_release(&catalog);
+    return count;
 }
 
 static bool manual_visit(const solar_os_manual_page_t *page, solar_os_native_manual_page_fn visit, void *user)
@@ -192,6 +196,14 @@ static int catalog_reset(void)
     return solar_os_native_result(solar_os_docs_reset());
 }
 
+static size_t catalog_page_count(void)
+{
+    solar_os_manual_catalog_t catalog;
+    const size_t count = solar_os_docs_manual_snapshot_acquire(&catalog) ? catalog.count : 0U;
+    solar_os_docs_manual_snapshot_release(&catalog);
+    return count;
+}
+
 static int catalog_page_info(size_t index, solar_os_native_manual_page_fn visit, void *user)
 {
     if (!visit) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
@@ -224,7 +236,7 @@ static const solar_os_native_docs_api_v1_t docs_api = {
     .update = catalog_update,
     .reset = catalog_reset,
     .available = solar_os_docs_manual_index_available,
-    .page_count = solar_os_docs_manual_count,
+    .page_count = catalog_page_count,
     .page_info = catalog_page_info,
     .read_source = catalog_read_source,
 };

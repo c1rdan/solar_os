@@ -141,7 +141,15 @@ resident. A workload can still be refused when its allocations do not fit.
 session. Display shells also provide `session fg ID`. A resumable module polls
 `suspend_requested` at safe points, including while paused, and calls `suspend`.
 The host joins presentation and closes foreground audio before acknowledging the
-switch. Guest state, the ELF image and its worker remain allocated. Resume
+switch. Guest state, the ELF image and its worker remain allocated. In builds
+with swap (the `virtual_memory` group), the memory of a suspended app can move
+to the swap device when PSRAM runs short, and is back before the app resumes.
+Its addresses do not change and the app needs no code for this. Requesting a
+service other than `foreground`, `memory`, `libc`, `time`, `system`, `fs` or
+`gfx` keeps the app's memory in PSRAM, because such a service could use it while
+the app is suspended; request optional services only when they are needed.
+Internal RAM and movable buffers are never swapped, and `set_memory_reclaimer`
+callbacks are not called for an app that swap can move. Resume
 restores display ownership, clears held input and allows the worker to continue.
 The module rebases its timing, restores optional audio and submits a full frame.
 

@@ -845,6 +845,26 @@ label = "SDMMC card"
 category = "Expansion hardware"
 members = ["expansion_sdmmc"]
 
+[groups.psram_disk]
+label = "SPI PSRAM RAM disk"
+category = "Expansion hardware"
+members = ["expansion_psram_disk"]
+
+[groups.virtual_memory]
+label = "Virtual memory (swap regions)"
+category = "System"
+members = ["service_memory_vm"]
+
+[groups.vm_swap_psram]
+label = "Swap on a secondary SPI PSRAM chip"
+category = "System"
+members = ["expansion_psram_swap"]
+
+[groups.vm_swap_sd]
+label = "Swap on the SD card"
+category = "System"
+members = ["service_vm_swap_sd"]
+
 [groups.neopixel]
 label = "NeoPixel output"
 category = "Expansion hardware"
@@ -909,6 +929,11 @@ members = ["driver_display_ili9341"]
 label = "ST7796 display"
 category = "Expansion hardware"
 members = ["driver_display_st7796"]
+
+[groups.st7365p]
+label = "ST7365P display"
+category = "Expansion hardware"
+members = ["driver_display_st7365p"]
 
 [groups.st7789]
 label = "ST7789 display"
@@ -1060,6 +1085,12 @@ category = "Internal"
 hidden = true
 members = ["board_cl32_core"]
 
+[groups.picocalc_core]
+label = "Clockwork PicoCalc controller"
+category = "Internal"
+hidden = true
+members = ["board_picocalc_core"]
+
 [groups.lilygo_pager_keyboard]
 label = "LilyGO T-LoRa-Pager keyboard"
 category = "Expansion hardware"
@@ -1186,6 +1217,7 @@ sources = [
   "services/solar_os_log.c",
   "services/solar_os_manual.c",
   "services/solar_os_memory.c",
+  "services/solar_os_app_memory.c",
   "services/solar_os_native_handles.c",
   "services/solar_os_memory_arena.c",
   "services/solar_os_paged_array.c",
@@ -1293,6 +1325,7 @@ sources = [
   "services/solar_os_native_dsp.c",
   "services/solar_os_native_storage.c",
   "services/solar_os_native_media.c",
+  "services/solar_os_native_app_memory.c",
   "services/solar_os_native_emotion.c",
   "services/solar_os_native_jet.c",
   "services/solar_os_native_mpeg.c",
@@ -2653,6 +2686,19 @@ sources = [
 requires = ["esp_driver_i2c"]
 capabilities = ["i2c"]
 
+[packages.board_picocalc_core]
+label = "board.picocalc-core"
+targets = ["esp32s3"]
+expansion_drivers = ["solar_os_picocalc_core_expansion_driver"]
+depends = ["service_battery", "service_expansion", "service_i2c", "service_input_keymap"]
+sources = [
+  "services/solar_os_picocalc_codec.c",
+  "services/solar_os_picocalc_core.c",
+  "services/solar_os_picocalc_core_driver.c",
+]
+requires = ["esp_driver_i2c"]
+capabilities = ["i2c"]
+
 [packages.xl9555]
 label = "expansion.xl9555"
 depends = ["service_expansion", "service_i2c"]
@@ -2998,10 +3044,49 @@ depends = ["service_expansion"]
 sources = [
   "board/solar_os_board_storage_sd.c",
   "drivers/sd_card.c",
+  "services/solar_os_card_detect.c",
   "services/solar_os_sdmmc.c",
   "services/solar_os_sdmmc_driver.c",
 ]
 requires = ["esp_driver_gpio", "esp_driver_sdmmc", "fatfs", "heap", "sdmmc"]
+capabilities = ["expansion_gpio"]
+
+[packages.service_memory_vm]
+label = "service.memory-vm"
+targets = ["esp32s3"]
+sources = [
+  "services/solar_os_memory_vm.c",
+  "services/solar_os_memory_vm_esp32s3.c",
+  "services/solar_os_memory_vm_mmu.c",
+  "services/solar_os_memory_vm_setting.c",
+  "services/solar_os_vm_heap.c",
+]
+requires = ["esp_mm", "hal", "esp_timer", "nvs_flash"]
+
+[packages.service_vm_swap_sd]
+label = "service.vm-swap-sd"
+targets = ["esp32s3"]
+depends = ["service_memory_vm"]
+sources = ["services/solar_os_vm_swap_sd.c"]
+requires = ["fatfs", "sdmmc"]
+
+[packages.expansion_psram_swap]
+label = "expansion.psram-swap"
+targets = ["esp32s3"]
+depends = ["service_memory_vm", "expansion_psram_disk"]
+sources = ["services/solar_os_psram_swap.c"]
+
+[packages.expansion_psram_disk]
+label = "expansion.psram-disk"
+targets = ["esp32s3"]
+expansion_drivers = ["solar_os_psram_disk_expansion_driver"]
+depends = ["service_expansion"]
+sources = [
+  "drivers/spi_psram.c",
+  "services/solar_os_psram_disk.c",
+  "services/solar_os_psram_disk_driver.c",
+]
+requires = ["esp_driver_gpio", "esp_driver_spi", "esp_timer", "fatfs"]
 capabilities = ["expansion_gpio"]
 
 [packages.expansion_neopixel]
@@ -3169,6 +3254,19 @@ capabilities = ["gfx", "expansion_gpio"]
 label = "driver.display-st7796"
 targets = ["esp32", "esp32s3"]
 expansion_drivers = ["solar_os_st7796_expansion_driver"]
+depends = ["service_expansion", "service_spi", "driver_pwm_port"]
+sources = [
+  "board/solar_os_board_display_expansion.c",
+  "drivers/tft_ili9341.c",
+  "services/solar_os_tft_display.c",
+]
+requires = ["esp_driver_gpio", "esp_driver_spi", "u8g2"]
+capabilities = ["gfx", "expansion_gpio"]
+
+[packages.driver_display_st7365p]
+label = "driver.display-st7365p"
+targets = ["esp32", "esp32s3"]
+expansion_drivers = ["solar_os_st7365p_expansion_driver"]
 depends = ["service_expansion", "service_spi", "driver_pwm_port"]
 sources = [
   "board/solar_os_board_display_expansion.c",

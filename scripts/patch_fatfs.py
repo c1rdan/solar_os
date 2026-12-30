@@ -15,7 +15,9 @@ def substitute(source, pattern, replacement, expected=1):
 
 def extended_config(config):
     config = substitute(config, r"(?m)^#define FF_LFN_BUF\s+255$", "#define FF_LFN_BUF 765")
-    return substitute(config, r"(?m)^#define FF_SFN_BUF\s+12$", "#define FF_SFN_BUF 34")
+    config = substitute(config, r"(?m)^#define FF_SFN_BUF\s+12$", "#define FF_SFN_BUF 34")
+    # The SD swap file is one contiguous run, which only f_expand() can allocate.
+    return substitute(config, r"(?m)^#define FF_USE_EXPAND\s+0$", "#define FF_USE_EXPAND 1")
 
 
 def extended_vfs(source, paths):

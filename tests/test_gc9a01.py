@@ -20,7 +20,7 @@ class Gc9a01Test(unittest.TestCase):
 #define pdMS_TO_TICKS(ms) (ms)
 #define ESP_RETURN_ON_ERROR(expr, ...) do { esp_err_t e = (expr); if (e) return e; } while (0)
 typedef struct {
-    struct { bool gc9a01, st7796, st7789, ili9488, invert_color; uint8_t madctl; } config;
+    struct { bool gc9a01, st7796, st7789, st7365p, ili9488, invert_color; uint8_t madctl; } config;
     uint16_t background_rgb565;
     esp_err_t last_error;
     int display_info;
