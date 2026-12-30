@@ -334,7 +334,7 @@ optional display shadow frames can explicitly prefer PSRAM.
 
 ## Swap regions
 
-Builds with the `virtual_memory` group can move
+Builds with the `virtual_memory` group (the `full_with_swap` flavor) can move
 PSRAM contents to a swap device: a second SPI PSRAM chip, or a file on the SD
 card. The ESP32-S3 cannot do this behind a program's back, because PSRAM
 accesses do not raise a recoverable fault. Swap is therefore cooperative. It

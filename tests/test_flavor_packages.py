@@ -1436,7 +1436,7 @@ class FlavorPackagesTest(unittest.TestCase):
 
     def test_public_profiles_and_board_defaults(self):
         self.assertEqual({path.stem for path in (REPOSITORY / "flavors").glob("*.toml")},
-                         {"core", "full", "classic", "writerdeck"})
+                         {"core", "full", "classic", "writerdeck", "full_with_swap"})
         import configparser
         config = configparser.ConfigParser()
         config.read(REPOSITORY / "platformio.ini")
@@ -1453,6 +1453,60 @@ class FlavorPackagesTest(unittest.TestCase):
         for board in ("elecrow_crowpanel_esp32_s3_5_79_epaper",
                       "elecrow_crowpanel_esp32_s3_4_2_epaper"):
             self.assertEqual(config[f"env:{board}"]["custom_solaros_default_flavor"], "writerdeck")
+        self.assertEqual(
+            config["env:picocalc_esp32_s3_pico"]["custom_solaros_default_flavor"],
+            "full_with_swap")
+
+    # What `full` selects and `full_with_swap` does not: drivers for hardware the
+    # PicoCalc does not have, and the programs that need that hardware.
+    ABSENT_PICOCALC_HARDWARE = set("""
+        adc_dpad analog_joystick audio_pdm axp2101 battery_adc bhi260ap bmi270
+        board_buttons bq25896 bq27220 camera can_twai cardkb charger cvbs cw2017
+        drv2605 drv8830 ds3231 encoder es7243 es8311 esp32_dac ft6336 gc9112
+        gc9a01 gpio_keys gpio_matrix gt911 handwriting_input ili9341 ili9488
+        inmp441 inputronic_keyboard ip2315 lc709203f lilygo_pager_keyboard
+        lr11xx lsm6ds3trc m5ioe1 m5pm1 max17048 mcp23017 mcp23017_keyboard
+        mgc3130 motor mpu6050 nmea_gnss onewire pca9535 pca9685 pcd8544 pcf85063
+        pcf8563 pcm1808 pcm5102 pcnt_encoder photo pocsag ps2_keyboard ps2_mouse
+        pwm_backlight pwm_servo qmi8658 radio_link radio_scanner rfm69 rfm95
+        rotary_encoder rx8130 screen_keyboard sdspi servo shtc3 sim7670 spd2010
+        spd2010_touch spi_dlp ssd1306 ssd1677 ssd1680 ssd1683 ssd1685 ssd2677
+        st25r3916 st7305 st7789 st7789_i80 st7796 stc8h_keyboard stream_dlp
+        sx1262 tab5_keyboard tca8418 tdeck_keyboard tdeck_max_keyboard
+        ublox_mia_m10q uc8179 uc8253 uc8279 vga xl9555 xpt2046
+    """.split())
+
+    def test_full_with_swap_is_full_plus_swap_minus_absent_hardware(self):
+        def listed(flavor):
+            """The groups a flavor file asks for, without what they bring along."""
+            groups = tomllib.loads((REPOSITORY / f"flavors/{flavor}.toml").read_text())["groups"]
+            return {group for group, on in groups.items() if on}
+
+        name, _, _, packages = self.resolve("full_with_swap")
+        self.assertEqual(name, "full_with_swap")
+        selected, selected_by_full = listed("full_with_swap"), listed("full")
+        self.assertEqual(selected_by_full - selected, self.ABSENT_PICOCALC_HARDWARE)
+        self.assertEqual(selected - selected_by_full,
+                         {"virtual_memory", "vm_swap_psram", "vm_swap_sd"})
+        # The message stores fit because they live in swap regions.
+        for package in ("service_messaging", "service_gateway", "app_chat", "service_irc",
+                        "service_sc2", "job_chatd"):
+            self.assertTrue(packages[package], package)
+
+    def test_virtual_memory_is_selected_by_full_with_swap_only(self):
+        vm_packages = ("service_memory_vm", "expansion_psram_swap", "service_vm_swap_sd")
+        for flavor in sorted(path.stem for path in (REPOSITORY / "flavors").glob("*.toml")):
+            with self.subTest(flavor=flavor):
+                _, _, groups, packages = self.resolve(flavor)
+                has_swap = flavor == "full_with_swap"
+                for group in ("virtual_memory", "vm_swap_psram", "vm_swap_sd"):
+                    self.assertEqual(groups[group], has_swap, group)
+                for package in vm_packages:
+                    self.assertEqual(packages[package], has_swap, package)
+        # Each swap backend brings the swap regions it serves; PSRAM swap keeps
+        # the RAM disk driver, which hands it the chip.
+        _, _, _, packages = self.resolve("full_with_swap")
+        self.assertTrue(packages["expansion_psram_disk"])
 
     def test_flavors_select_hardware_jobs_by_profile(self):
         for flavor in ("writerdeck", "full"):

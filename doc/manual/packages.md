@@ -140,14 +140,19 @@ Package source ownership and service internals are documented in the
 
 ## Firmware profiles
 
-SolarOS provides four firmware profiles. `core` supplies the runtime, shell,
-system ABI, package installer on supported targets, and required board hardware.
-`full` adds a broad selection of services, applications and drivers. Git
-and the C compiler are available as optional native downloads.
+SolarOS provides four general firmware profiles and one board profile. `core`
+supplies the runtime, shell, system ABI, package installer on supported targets,
+and required board hardware. `full` adds a broad selection of services,
+applications and drivers. Git and the C compiler are available as optional
+native downloads.
 `classic` is the default profile for
 classic ESP32 targets, including boards with 4 MiB flash.
 `writerdeck` is the compact profile used by e-paper boards with smaller
 application partitions.
+`full_with_swap` is the default for the Clockwork PicoCalc with an
+ESP32-S3-Pico, whose module maps only 2 MB of PSRAM. It is the `full` selection
+plus swap, which moves memory that no one is using to a second PSRAM chip or
+the SD card. It leaves out drivers for hardware the PicoCalc does not have.
 
 `classic` includes Python, Playground, Editor, Pager, and every eligible core
 service, including BLE and Telnet where supported. Its smaller selection leaves space for required board drivers and the

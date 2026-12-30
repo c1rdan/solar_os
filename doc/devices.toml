@@ -279,6 +279,17 @@ sensors = "PCF8563 RTC; ATGM336H or BM72A GNSS over NMEA."
 expansion = "No general-purpose expansion connector."
 notes = "GNSS starts powered off; use `gnss power on`. The default profile uses the v1.0 active-low GNSS enable rail; v1.1 requires `active = 1` on `gnss0`."
 
+[devices.picocalc_esp32_s3_pico]
+display = "320×320 ST7365P SPI LCD."
+keyboard = "Built-in QWERTY keyboard with a four-way pad and a backlight, read through the mainboard controller."
+sound = "Stereo PWM audio through the mainboard speakers and headphone jack."
+storage = "microSD over one-bit SDMMC with card-detect hot-plug; the mainboard's 8 MB PSRAM as swap for swap regions (a RAM disk at /psram in flavors without virtual memory), cleared on every boot."
+connectivity = "Wi-Fi, BLE, and native USB CDC through the module's USB-C port."
+power = "Battery percentage and charging state through the mainboard controller; orderly power-off."
+sensors = "Module WS2812 RGB LED."
+expansion = "UART, GPIO, ADC, and PWM on the free Pico header pins."
+notes = "ESP32-S3R2 module (16 MB flash, 2 MB quad PSRAM) replacing the Pico in a Clockwork PicoCalc. Flash and use the console through the module's own USB-C port."
+
 [devices.t_deck_plus]
 display = "320×240 ST7789 LCD with brightness control."
 keyboard = "Built-in I2C keyboard, five-way trackball, and GT911 capacitive touch."

@@ -218,12 +218,26 @@ class BoardManifestTest(unittest.TestCase):
         for name, expected in (
             ("t_deck_plus", 1), ("t_lora_pager", 1), ("cl_32", 1),
             ("thinknode_m9", 1), ("ttgo_vga32_v14", 1),
+            ("picocalc_esp32_s3_pico", 1),
             ("solar_term", 0), ("esp32_s3_devkitc1_n16r8", 0), ("odroid_go", 0),
         ):
             with self.subTest(board=name):
                 board = load_board_manifest(self.manifest_dir / f"{name}.toml", self.manifest_dir)
                 header = generate_header(board, self.drivers)
                 self.assertIn(f"#define SOLAR_OS_BOARD_HAS_WIRED_KEYBOARD {expected}", header)
+
+    def test_only_the_picocalc_suspends_at_the_idle_timeout(self) -> None:
+        # The PicoCalc keyboard cannot wake light sleep, so its idle timeout
+        # suspends instead. Every other board keeps the default light sleep.
+        for path in sorted(self.manifest_dir.glob("*.toml")):
+            with self.subTest(board=path.stem):
+                board = load_board_manifest(path, self.manifest_dir)
+                header = generate_header(board, self.drivers)
+                if path.stem == "picocalc_esp32_s3_pico":
+                    self.assertIn("#define SOLAR_OS_BOARD_IDLE_ACTION "
+                                  "SOLAR_OS_POWER_KEY_ACTION_SUSPEND", header)
+                else:
+                    self.assertNotIn("SOLAR_OS_BOARD_IDLE_ACTION", header)
 
     def test_stream_dlp_generates_typed_stream_binding_on_headless_board(self) -> None:
         board = load_board_manifest(
@@ -814,6 +828,108 @@ class BoardManifestTest(unittest.TestCase):
         bases = available_base_profiles(self.manifest_dir)
         self.assertTrue(bases["esp32s3"])
         self.assertTrue(bases["esp32"])
+
+    def test_picocalc_manifest_pin_map_and_resource_constraints(self) -> None:
+        """Keep the PicoCalc's hard-won hardware facts from regressing.
+
+        The Waveshare ESP32-S3-Pico does not number its header like a Pico, and
+        the mainboard wires three SPI-class peripherals onto two usable SPI
+        hosts, so the pin ownership below is deliberate."""
+        board = load_board_manifest(
+            self.manifest_dir / "picocalc_esp32_s3_pico.toml", self.manifest_dir)
+        validate_board(board, self.drivers)
+        pins = {pin["gpio"]: pin for pin in board["pins"]}
+
+        self.assertEqual(board["target"]["mcu"], "esp32s3")
+        # The module's in-package PSRAM is quad; the board declares only that.
+        self.assertEqual(board["build"]["psram_bytes"], 2 * 1024 * 1024)
+        # The Pico ADC_VREF pad (GPIO10) must never be driven, so it is absent.
+        self.assertNotIn(10, pins)
+        fixed = {
+            "LCD": (35, 36, 37, 38, 39, 40),
+            "microSD": (1, 2, 6, 41, 42),
+            "mainboard PSRAM": (4, 5, 13, 14, 15, 16),
+            "keyboard controller I2C": (17, 18),
+            "audio": (7, 8),
+            "native USB": (19, 20),
+        }
+        for group, gpios in fixed.items():
+            for gpio in gpios:
+                with self.subTest(group=group, gpio=gpio):
+                    self.assertEqual(pins[gpio]["policy"], "fixed")
+        # Only the genuinely spare Pico header pins are free.
+        self.assertEqual({g for g, pin in pins.items() if pin["policy"] == "free"},
+                         {9, 11, 12, 33, 34})
+        # Frames written at up to 80 MHz read back intact; the LCD runs at half
+        # that, an exact divider of the ESP32-S3's 80 MHz SPI source clock.
+        clock = int(board["defines"]["SOLAR_OS_BOARD_DISPLAY_SPI_CLOCK_HZ"])
+        self.assertEqual(80_000_000 % clock, 0)
+        self.assertLessEqual(clock, 40_000_000)
+
+        buses = {bus["name"]: bus for bus in board["buses"]}
+        # The LCD owns SPI2 and the mainboard PSRAM is reserved SPI3: no
+        # runtime SPI host may be offered.
+        self.assertEqual(buses["spi0"]["host"], "SPI2_HOST")
+        self.assertEqual(board["runtime"]["spi_hosts"], [])
+        # The keyboard controller has a private bus, run at 100 kHz rather
+        # than PicoMite's 10 kHz to keep each key poll short.
+        self.assertEqual(buses["i2c0"]["speed_hz"], 100000)
+        self.assertEqual(buses["i2c0"]["sharing"], "exclusive")
+        self.assertEqual((buses["i2c0"]["sda"], buses["i2c0"]["scl"]), (17, 18))
+
+        devices = {device["name"]: device for device in board["devices"]}
+        self.assertEqual(devices["display0"]["driver"], "st7365p")
+        self.assertEqual(devices["display0"]["bindings"],
+                         {"spi": "spi0", "cs": 38, "dc": 39, "reset": 40})
+        # The SD card uses one-bit SDMMC (DAT1/DAT2 are not wired) so that the
+        # second SPI host stays free for the mainboard PSRAM.
+        self.assertEqual(devices["storage0"]["driver"], "sdmmc")
+        # The slot's active-low card-detect switch is bound for hot-plug.
+        self.assertEqual(devices["storage0"]["bindings"],
+                         {"clk": 1, "cmd": 2, "d0": 42, "cd": 6})
+        # That host carries the mainboard PSRAM's quad lines as a RAM disk, with
+        # clock margin below the 40 MHz GPIO-matrix limit it was verified at.
+        self.assertEqual(devices["psram0"]["driver"], "psram-disk")
+        self.assertEqual(devices["psram0"]["bindings"],
+                         {"sclk": 5, "cs": 4, "io0": 13, "io1": 14, "io2": 15,
+                          "io3": 16, "host": 3, "speed": 32})
+
+        # Stereo PWM audio on the two mainboard speaker pins, and the module LED.
+        self.assertEqual(devices["audio0"]["driver"], "audio-pwm")
+        self.assertEqual(devices["audio0"]["bindings"], {"pwm": 7, "pwm_right": 8})
+        self.assertEqual(devices["pixels0"]["driver"], "neopixel")
+        # This module's LED takes red before green.
+        self.assertEqual(devices["pixels0"]["bindings"], {"data": 21, "count": 1, "rgb": 1})
+        # The keyboard/power controller is the board's only keyboard and its
+        # power-off provider.
+        self.assertEqual(devices["core0"]["bindings"], {"i2c": "i2c0", "addr": 0x1f})
+        self.assertIn('SOLAR_OS_BOARD_POWEROFF_PROVIDER "core0"',
+                      generate_header(board, self.drivers))
+
+        header = generate_header(board, self.drivers)
+        # CD/DAT3 is held high so a card stays in SD mode.
+        self.assertIn("{.pin = GPIO_NUM_41, .level = 1}", header)
+        # The audio outputs are driven low at boot rather than left floating
+        # until audio0 attaches.
+        self.assertIn("{.pin = GPIO_NUM_7, .level = 0}", header)
+        self.assertIn("{.pin = GPIO_NUM_8, .level = 0}", header)
+
+        # Quad PSRAM only: octal would claim GPIO33-37 and abort the boot.
+        sdkconfig = (ROOT / "sdkconfig.defaults.picocalc_esp32_s3_pico").read_text()
+        self.assertIn("CONFIG_SPIRAM_MODE_QUAD=y", sdkconfig)
+        self.assertIn("# CONFIG_SPIRAM_MODE_OCT is not set", sdkconfig)
+        self.assertNotIn("CONFIG_SPIRAM_MODE_OCT=y", sdkconfig)
+        # Light sleep is entered from IRAM, so IDF's first wake-up estimate
+        # fits between key polls.
+        self.assertIn("CONFIG_PM_SLP_IRAM_OPT=y", sdkconfig)
+        # The RMT driver only serves the one-pixel module LED, so its code
+        # stays in flash rather than internal RAM.
+        for option in ("RMT_ENCODER_FUNC_IN_IRAM", "RMT_TX_ISR_HANDLER_IN_IRAM",
+                       "RMT_RX_ISR_HANDLER_IN_IRAM"):
+            self.assertIn(f"# CONFIG_{option} is not set", sdkconfig)
+        board_json = json.loads((ROOT / "boards/picocalc_esp32_s3_pico.json").read_text())
+        self.assertEqual(board_json["build"]["psram_type"], "qspi")
+        self.assertEqual(board_json["build"]["arduino"]["memory_type"], "qio_qspi")
 
     def test_cl32_has_one_public_board_config(self) -> None:
         bases = available_base_profiles(self.manifest_dir)

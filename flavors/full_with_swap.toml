@@ -1,0 +1,120 @@
+[flavor]
+name = "full_with_swap"
+description = "The full selection for the Clockwork PicoCalc with an ESP32-S3-Pico: 2 MB of PSRAM backed by swap, without drivers for hardware the PicoCalc does not have."
+
+# The ESP32-S3-Pico maps only 2 MB of PSRAM, too little for the software in
+# `full`. This profile keeps that software and adds swap: large buffers that no
+# one is using move to the 8 MB SPI PSRAM on the mainboard, or to a file on the
+# SD card. See "Swap regions" in doc/memory-policy.md.
+#
+# The groups of `full` that are missing here are drivers for hardware the
+# PicoCalc does not have, and the programs that need that hardware (radio link,
+# scanner and POCSAG, photo, handwriting and on-screen keyboard). Their code
+# would take internal RAM, which swap cannot provide. The list is in
+# tests/test_flavor_packages.py, so a new group in `full` has to be added here
+# or there.
+
+[groups]
+hardware_shell = true
+plumb = true
+usb_hid = true
+filesystem = true
+wifi = true
+bluetooth = true
+sd_storage = true
+audio_support = true
+vision = true
+inference = true
+inference_backend = false
+zoo = true
+pipelines = true
+rtsp = true
+dlp = true
+jet = true
+input_keymap = true
+control_bindings = true
+controllers = true
+signal_processing = true
+vector_math = true
+gpio = true
+i2c = true
+spi = true
+uart = true
+adc = true
+pwm = true
+documentation_sync = true
+device_flasher = true
+logging = true
+battery_monitor = true
+embedded_docs = true
+serial_terminal = true
+editor = true
+pager = true
+files = true
+launcher = true
+io = true
+clock = true
+calculator = true
+plot = true
+sheet = true
+logic_analyzer = true
+sump = true
+bridge = true
+daq = true
+midi = true
+ssh = true
+http_client = true
+web_browser = true
+ftp = true
+git = false
+telnet = true
+tcp_streams = true
+http_server = true
+display_server = true
+wireguard = true
+mqtt = true
+ntp = true
+slip = true
+ppp = true
+osc = true
+inbox = true
+contacts = true
+email = true
+agent = true
+chat = true
+chat_gateway = true
+gateway_sync = true
+irc = true
+sc2 = true
+chat_server = true
+espnow = true
+meshcore = true
+meshcore_ble = true
+reticulum = true
+audio_commands = true
+speech = true
+player = true
+recorder = true
+synth = true
+function_generator = true
+webradio = true
+reader = true
+writer = true
+notes = true
+image_viewer = true
+vplay = true
+sketch = true
+invaders = true
+python = true
+lua = true
+cc = false
+playground = true
+dlp_client = true
+sdmmc = true
+psram_disk = true
+virtual_memory = true
+vm_swap_psram = true
+vm_swap_sd = true
+neopixel = true
+audio_pwm = true
+st7365p = true

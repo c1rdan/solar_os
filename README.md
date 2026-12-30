@@ -142,6 +142,7 @@ pio run -e qdtech_es3c28p
 pio run -e qdtech_es3n28p
 pio run -e cl_32
 pio run -e t_lora_pager
+pio run -e picocalc_esp32_s3_pico
 pio run -e t_deck_plus
 pio run -e t_deck_max
 pio run -e lilygo_t_hmi
@@ -189,6 +190,8 @@ not use it.
 The standard flavor is `full`. All classic ESP32 targets default to `classic`:
 ODROID-GO, ESP32-DevKitC V4 WROVER, Freenove WROVER, and TTGO VGA32.
 E-paper HMI targets default to the compact `writerdeck` profile.
+The Clockwork PicoCalc defaults to `full_with_swap`: the software of `full`, with
+swap to make up for its 2 MB of PSRAM.
 Inference uses the downloadable ESP-DL library on supported targets.
 For a smaller image or an explicit override:
 

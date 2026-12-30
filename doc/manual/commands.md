@@ -334,7 +334,7 @@ job for periodic polling.
 | `mem` | `mem reclaim` | Ask registered owners to release rebuildable idle data, compact eligible buffers, and show recovered bytes and the largest free block before and after. |
 | `mem` | `mem compact` | Compact unpinned movable buffers and show the largest free block before and after. Raw pointers, DMA and stacks stay fixed. |
 | `mem` | `mem owners` | Show managed-region bytes, allocation counts, movable bytes and largest object by owner tag. Display shells under 56 columns show the byte count and tag on one line per owner. SDK-region totals remain in `mem policy`. |
-| `mem` | `mem swap` | Show the swap device and setting, the swap-region window, and each region's owner, size, state and swap counts. Only builds with the `virtual_memory` group have swap. |
+| `mem` | `mem swap` | Show the swap device and setting, the swap-region window, and each region's owner, size, state and swap counts. Only builds with virtual memory (the `full_with_swap` flavor) have swap. |
 | `mem` | `mem swap out` | Move every idle swap region to the swap device now. A region comes back on its next use. |
 | `mem` | `mem swap test [count]` | Swap a 128 KiB scratch region out and back `count` times (default 20), checking its data each time, and show the time each way. |
 | `mem` | `mem swap use auto\|psram\|sd [MB]\|off` | Choose the swap device and save the choice. `auto`, the default, uses a secondary SPI PSRAM chip when the board has one and never the SD card. `sd` keeps swap in a contiguous `/sdcard/.solaros.swap` file of `MB` MiB (1 to 64, default 8), which wears the card. The file cannot be deleted while swap uses it, and is removed when swap leaves the card. A change that cannot apply now applies after a reboot. |
@@ -345,7 +345,7 @@ job for periodic polling.
 | `suspend` | `suspend` | Turn off the primary display and temporarily use the `lowpower` profile while services and jobs continue. Press KEY or a keyboard key to resume. |
 | `power` | `power [status]` | Show the selected and effective profiles, suspend state, sleep and idle policy, and wake statistics. |
 | `power` | `power profile [performance\|balanced\|battery\|lowpower]` | Show or save the power profile. |
-| `power` | `power idle [off\|seconds]` | Show or configure the display-shell idle timeout and show what it does: light sleep, or suspend on boards that select it. |
+| `power` | `power idle [off\|seconds]` | Show or configure the display-shell idle timeout and show what it does: light sleep, or suspend on the Clockwork PicoCalc. |
 | `power` | `power key [short\|long] [action]` | Show or configure the dedicated KEY short- and long-press actions. |
 | `power` | `power sleep` | Enter explicit light sleep from the display shell. Press KEY to wake. |
 | `power` | `power suspend` | Turn off the primary display while services and jobs continue. Press KEY or a keyboard key to resume. |
@@ -430,8 +430,8 @@ automatic key repeat does not resume the display. `power status` shows
 the selected profile, effective profile, and suspend state.
 
 When the idle timeout expires at the display shell, SolarOS enters explicit
-light sleep. A board whose keyboard cannot wake light sleep can select
-suspend instead, so a keypress resumes as after `suspend`; `power status`
+light sleep. On the Clockwork PicoCalc, whose keyboard cannot wake light sleep,
+it suspends instead, so a keypress resumes as after `suspend`; `power status`
 shows this as `Idle action: suspend`. The timeout does not fire again while
 suspended and restarts on resume. `sleep`, `power sleep` and a KEY action of
 `sleep` still enter light sleep.
@@ -599,7 +599,9 @@ built-in daylight-saving alias.
 
 `setterm powerkey` shows both effective KEY actions. Configure the gestures
 independently, or use the `powerkey short` and `powerkey long` rows in the
-`setterm` TUI:
+`setterm` TUI. On the Clockwork PicoCalc, a short press of the mainboard power
+key also runs the `short` action (`suspend` by default) and resumes a
+suspended screen; holding it always cuts power:
 
 ```text
 setterm powerkey short enter

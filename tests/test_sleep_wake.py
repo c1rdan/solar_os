@@ -25,7 +25,7 @@ class SleepWakeTest(unittest.TestCase):
             "maybe_exit_suspend_for_input", "exit_suspend", "enter_sleep",
             "enter_light_sleep", "maybe_enter_idle_sleep",
         ))
-        for board_id in ("cl_32", "solar_term", "seeed_sensecap_watcher"):
+        for board_id in ("cl_32", "solar_term", "seeed_sensecap_watcher", "picocalc_esp32_s3_pico"):
             with self.subTest(board=board_id), tempfile.TemporaryDirectory() as tmp:
                 board = load_board_manifest(ROOT / f"boards/manifests/{board_id}.toml")
                 names = ("SOLAR_OS_BOARD_PIN_SLEEP_WAKE", "SOLAR_OS_BOARD_SLEEP_WAKE_ACTIVE_LEVEL",
@@ -41,7 +41,7 @@ class SleepWakeTest(unittest.TestCase):
                     "SOLAR_OS_BOARD_SLEEP_SUSPEND_DISPLAY")}
                 defines.update({name: value for name, value in board["defines"].items() if name in names})
                 defines["SOLAR_OS_BOARD_HAS_KEY"] = str(int("key" in board["build"]["capabilities"]))
-                defines["SOLAR_OS_BOARD_HAS_WIRED_KEYBOARD"] = str(int(board_id == "cl_32"))
+                defines["SOLAR_OS_BOARD_HAS_WIRED_KEYBOARD"] = str(int(board_id in ("cl_32", "picocalc_esp32_s3_pico")))
                 preamble = "\n".join(f"#define {name} {value}" for name, value in defines.items())
                 Path(tmp, "board.inc").write_text(preamble)
                 Path(tmp, "sleep.inc").write_text(macros + "\n" + functions)
