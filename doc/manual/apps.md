@@ -2457,15 +2457,16 @@ sketch
 sketch file.png
 ```
 
-Below 200 pixels on either axis, Sketch uses a compact toolbar and keeps
-the rest of the display for the canvas. Use the arrow keys to move the
-cursor and Space to start or end a stroke. Keys `1` through `4` select
-the color, `T` cycles the pattern, and `[` and `]` change the brush width.
-`S` saves, `O` opens a PNG, and `I` imports an image.
+Sketch works with a pointer, the keyboard, or both. Use the arrow keys to
+move the cursor and Space to start or end a stroke. The cursor moves one
+pixel per press and speeds up while the key is held. Keys `1` through `4`
+select the color, `T` cycles the pattern, and `[` and `]` change the brush
+width. `S` saves, `O` opens a PNG, and `I` imports an image.
 
-In the full layout, Sketch shows a popup if a pointer is unavailable at
-startup. Press Enter or Esc to dismiss it. The app accepts an attached
-pointer without restarting.
+Below 200 pixels on either axis, Sketch uses a compact toolbar and keeps
+the rest of the display for the canvas. In the full layout, a popup with
+the drawing keys appears at startup if no pointer is attached. Press Enter
+or Esc to dismiss it. The app accepts an attached pointer without restarting.
 
 Controls:
 
