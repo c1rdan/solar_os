@@ -23,6 +23,8 @@
 #define SKETCH_IMPORT_MAX_BYTES (4U * 1024U * 1024U)
 #define SKETCH_IMPORT_MAX_PIXELS (2U * 1024U * 1024U)
 #define SKETCH_TICK_MS 40U
+/* An arrow key that comes again within this time is being held. */
+#define SKETCH_HELD_KEY_MS 120U
 
 typedef enum {
     SKETCH_TOOL_FREEHAND,
@@ -74,6 +76,10 @@ typedef struct {
     bool suspended;
     bool render_pending;
     bool pointer_relative;
+    uint32_t tick_ms;
+    uint32_t move_ms;
+    uint8_t move_key;
+    uint8_t move_repeats;
     char path[SOLAR_OS_STORAGE_LONG_PATH_MAX];
     char message[128];
 } sketch_state_t;
@@ -738,7 +744,7 @@ static void sketch_render_popup(solar_os_gfx_t *gfx,
     solar_os_gfx_set_font(gfx, SOLAR_OS_GFX_FONT_SMALL);
     if (sketch.modal == SKETCH_MODAL_NO_POINTER) {
         solar_os_gfx_text(gfx, x + 7, y + 34,
-                          "Attach a pointer at any time.");
+                          "Arrows move, Space draws.");
         solar_os_gfx_text(gfx, x + 7, y + 48,
                           "Enter or Esc dismisses this message.");
     } else {
@@ -889,8 +895,7 @@ static void sketch_render(solar_os_context_t *ctx)
     } else if (sketch.modal != SKETCH_MODAL_NONE) {
         sketch_render_popup(gfx, &layout);
     }
-    if (sketch.pointer_relative && (layout.compact || sketch_has_pointer()) &&
-        sketch.modal == SKETCH_MODAL_NONE) {
+    if (sketch.pointer_relative && sketch.modal == SKETCH_MODAL_NONE) {
         solar_os_gfx_set_color(gfx, SOLAR_OS_GFX_COLOR_WHITE);
         solar_os_gfx_fill_circle(gfx, sketch.pointer_x, sketch.pointer_y, 3);
         solar_os_gfx_set_color(gfx, SOLAR_OS_GFX_COLOR_BLACK);
@@ -1171,9 +1176,23 @@ static bool sketch_pointer_event(solar_os_context_t *ctx,
     return true;
 }
 
-static bool sketch_compact_key(const sketch_layout_t *layout, uint8_t key)
+/* One pixel per key press. While an arrow key is held, its repeats arrive
+ * about every 66 ms and the steps grow, so crossing the canvas stays quick. */
+static int sketch_arrow_step(uint8_t key, int canvas_width)
 {
-    if (!layout->compact) return false;
+    const bool held = key == sketch.move_key &&
+        sketch.tick_ms - sketch.move_ms < SKETCH_HELD_KEY_MS;
+    sketch.move_repeats = !held ? 0U :
+        sketch.move_repeats < UINT8_MAX ? sketch.move_repeats + 1U : UINT8_MAX;
+    sketch.move_key = key;
+    sketch.move_ms = sketch.tick_ms;
+    const int step = 1 + sketch.move_repeats / 2;
+    const int fastest = canvas_width > 64 ? canvas_width / 32 : 2;
+    return step < fastest ? step : fastest;
+}
+
+static bool sketch_draw_key(const sketch_layout_t *layout, uint8_t key)
+{
     if (key >= '1' && key <= '4') {
         sketch.color = key - '1';
     } else if (key == '[' || key == ']') {
@@ -1186,8 +1205,11 @@ static bool sketch_compact_key(const sketch_layout_t *layout, uint8_t key)
         const int dy = (key == SOLAR_OS_KEY_DOWN) - (key == SOLAR_OS_KEY_UP);
         if (dx == 0 && dy == 0 && key != ' ') return false;
         const sketch_layout_t view = sketch_canvas_viewport(layout);
-        sketch.pointer_x += dx;
-        sketch.pointer_y += dy;
+        if (key != ' ') {
+            const int step = sketch_arrow_step(key, view.canvas_width);
+            sketch.pointer_x += dx * step;
+            sketch.pointer_y += dy * step;
+        }
         if (sketch.pointer_x < view.canvas_x) sketch.pointer_x = view.canvas_x;
         if (sketch.pointer_y < view.canvas_y) sketch.pointer_y = view.canvas_y;
         if (sketch.pointer_x >= view.canvas_x + view.canvas_width)
@@ -1234,7 +1256,7 @@ static bool sketch_char_event(solar_os_context_t *ctx, uint8_t ch)
     solar_os_gfx_t *gfx = solar_os_context_gfx(ctx);
     if (gfx != NULL) {
         const sketch_layout_t layout = sketch_layout(gfx);
-        if (sketch_compact_key(&layout, ch)) return true;
+        if (sketch_draw_key(&layout, ch)) return true;
     }
     if (ch == SOLAR_OS_KEY_APP_EXIT || ch == SOLAR_OS_KEY_ESCAPE ||
         ch == 'q' || ch == 'Q') {
@@ -1323,8 +1345,9 @@ static esp_err_t sketch_start(solar_os_context_t *ctx)
     sketch.weight = 2U;
     sketch.pointer_x = layout.canvas_x + layout.canvas_width / 2;
     sketch.pointer_y = layout.canvas_y + layout.canvas_height / 2;
-    sketch.pointer_relative = layout.compact;
-    sketch.modal = (layout.compact || sketch_has_pointer()) ? SKETCH_MODAL_NONE :
+    const bool has_pointer = sketch_has_pointer();
+    sketch.pointer_relative = layout.compact || !has_pointer;
+    sketch.modal = (layout.compact || has_pointer) ? SKETCH_MODAL_NONE :
                                            SKETCH_MODAL_NO_POINTER;
     sketch.render_pending = true;
     solar_os_context_set_graphics_active(ctx, true);
@@ -1417,6 +1440,7 @@ static bool sketch_event(solar_os_context_t *ctx,
         return sketch_char_event(ctx, (uint8_t)event->data.ch);
     }
     if (event->type == SOLAR_OS_EVENT_TICK) {
+        sketch.tick_ms = event->data.tick_ms;
         if (sketch.render_pending) {
             sketch_render(ctx);
         }
@@ -1431,7 +1455,7 @@ static bool sketch_event(solar_os_context_t *ctx,
 
 const solar_os_app_t solar_os_sketch_app = {
     .name = "sketch",
-    .summary = "pointer-driven paint application",
+    .summary = "paint with a pointer or the keyboard",
     .app_class = SOLAR_OS_APP_CLASS_GUI,
     .flags = SOLAR_OS_APP_FLAG_RESUMABLE | SOLAR_OS_APP_FLAG_POINTER_EVENTS,
     .start = sketch_start,

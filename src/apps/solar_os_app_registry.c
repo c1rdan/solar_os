@@ -338,7 +338,7 @@ static const solar_os_app_registry_entry_t registered_apps[] = {
     APP_FILE_ENTRY("vplay", "MPEG-1 media player", &solar_os_vplay_app, SOLAR_OS_APP_CAP_GRAPHICS | SOLAR_OS_APP_CAP_DISPLAY, "vplay [-fit|-actual] [file.mpg|playlist.m3u]", 1, 3, ".mpg .mpeg"),
 #endif
 #if SOLAR_OS_PACKAGE_APP_SKETCH
-    APP_FILE_ENTRY("sketch", "pointer-driven paint application", &solar_os_sketch_app, SOLAR_OS_APP_CAP_GRAPHICS | SOLAR_OS_APP_CAP_DISPLAY, "sketch [file.png]", 1, 2, ".png"),
+    APP_FILE_ENTRY("sketch", "paint with a pointer or the keyboard", &solar_os_sketch_app, SOLAR_OS_APP_CAP_GRAPHICS | SOLAR_OS_APP_CAP_DISPLAY, "sketch [file.png]", 1, 2, ".png"),
 #endif
     {0},
 };
